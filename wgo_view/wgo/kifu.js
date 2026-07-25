@@ -284,13 +284,13 @@ Kifu.prototype.toJGO = function(stringify) {
 const player_formatter = function(value) {
 	let str;
 	if(value.name) {
-		str = WGo.filterHTML(value.name);
-		if(value.rank) str += " ("+WGo.filterHTML(value.rank)+")";
-		if(value.team) str += ", "+WGo.filterHTML(value.team);
+		str = value.name;
+		if(value.rank) str += " ("+value.rank+")";
+		if(value.team) str += ", "+value.team;
 	}
 	else {
-		if(value.team) str = WGo.filterHTML(value.team);
-		if(value.rank) str += " ("+WGo.filterHTML(value.rank)+")";
+		if(value.team) str = value.team;
+		if(value.rank) str += " ("+value.rank+")";
 	}
 	return str;
 }
@@ -315,9 +315,6 @@ Kifu.infoFormatters = {
 		else if(t > 1) res += " "+t+" "+WGo.t("seconds");
 		
 		return res;
-	},
-	RE: function(res) {
-		return '<a href="javascript: void(0)" onclick="this.parentNode.innerHTML = \''+WGo.filterHTML(res)+'\'" title="'+WGo.t('res-show-tip')+'">'+WGo.t('show')+'</a>';
 	},
 }
 

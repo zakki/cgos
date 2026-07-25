@@ -442,7 +442,13 @@ Player.prototype = {
 
 	dispatchEvent: function(evt) {
 		if(!this.listeners[evt.type]) return;
-		for(const l in this.listeners[evt.type]) this.listeners[evt.type][l](evt);
+		for(const listener of this.listeners[evt.type].slice()) {
+			try {
+				listener(evt);
+			} catch(error) {
+				console.error("Error in " + evt.type + " event listener", error);
+			}
+		}
 	},
 
 	/**
@@ -580,7 +586,7 @@ Player.prototype = {
 			if(Kifu.infoFormatters[key]) {
 				info[WGo.t(key)] = Kifu.infoFormatters[key](this.kifu.info[key]);
 			}
-			else info[WGo.t(key)] = WGo.filterHTML(this.kifu.info[key]);
+			else info[WGo.t(key)] = this.kifu.info[key];
 		}
 		return info;
 	},

@@ -2,6 +2,7 @@ import { WGo } from "./wgo";
 
 import { BasicPlayer } from "./basicplayer";
 import { Component } from "./basicplayer.component";
+import { parseCgosAnalysis } from "./cgos_analysis";
 
 const prepare_dom = function() {
 	this.box = document.createElement("div");
@@ -62,12 +63,41 @@ const search_nodes = function(nodes, player) {
 }	
 
 const format_info = function(info, title) {
-	let ret = '<div class="wgo-info-list">';
-	if(title) ret += '<div class="wgo-info-title">'+WGo.t("gameinfo")+'</div>';
-	for(const key in info) {
-		ret += '<div class="wgo-info-item"><span class="wgo-info-label">'+key+'</span><span class="wgo-info-value">'+info[key]+'</span></div>';
+	const ret = document.createElement("div");
+	ret.className = "wgo-info-list";
+	if(title) {
+		const infoTitle = document.createElement("div");
+		infoTitle.className = "wgo-info-title";
+		infoTitle.textContent = WGo.t("gameinfo");
+		ret.appendChild(infoTitle);
 	}
-	ret += '</div>';
+	for(const key in info) {
+		const item = document.createElement("div");
+		item.className = "wgo-info-item";
+
+		const label = document.createElement("span");
+		label.className = "wgo-info-label";
+		label.textContent = key;
+		item.appendChild(label);
+
+		const value = document.createElement("span");
+		value.className = "wgo-info-value";
+		if(key == WGo.t("RE")) {
+			const show = document.createElement("button");
+			show.type = "button";
+			show.textContent = WGo.t("show");
+			show.title = WGo.t("res-show-tip");
+			show.addEventListener("click", function() {
+				value.textContent = info[key];
+			});
+			value.appendChild(show);
+		}
+		else {
+			value.textContent = info[key];
+		}
+		item.appendChild(value);
+		ret.appendChild(item);
+	}
 	return ret;
 }
 
@@ -138,12 +168,20 @@ export const CommentBox = WGo.extendClass(Component, function(player) {
 CommentBox.prototype.setComments = function(e) {
 	if(this.player._tmp_mark) unmark.call(this.player);
 
-	let msg = "";
+	let msg = null;
 	if(!e.node.parent) {
 		msg = format_info(e.target.getGameInfo(), true);
 	}
 	
-	this.comment_text.innerHTML = msg+this.getCommentText(e.node.comment, this.player.config.formatNicks, this.player.config.formatMoves, e.node.CC);
+	this.comment_text.replaceChildren();
+	if(msg) this.comment_text.appendChild(msg);
+
+	const commentText = this.getCommentText(e.node.comment, this.player.config.formatNicks, this.player.config.formatMoves, e.node.CC);
+	if(commentText) {
+		const commentElement = document.createElement("div");
+		commentElement.innerHTML = commentText;
+		while(commentElement.firstChild) this.comment_text.appendChild(commentElement.firstChild);
+	}
 
 	if(this.player.config.formatMoves) {
 		if(this.comment_text.childNodes && this.comment_text.childNodes.length) search_nodes(this.comment_text.childNodes, this.player);
@@ -160,52 +198,54 @@ CommentBox.prototype.getCommentText = function(comment, formatNicks, formatMoves
 		if(formatMoves) comm = comm.replace(/\b[a-zA-Z]1?\d\b/g, '<a href="javascript:void(0)" class="wgo-move-link">$&</a>');
 	}
 	if (cgos) {
-		const analyze = JSON.parse(cgos);
-		let hasRoot;
-		comm += "<h1>CGOS analyze</h1>";
-		if (analyze.visits != null || analyze.winrate != null || analyze.score != null) {
-			comm += "<h2>root</h2>";
-			hasRoot = true;
-		} else {
-			hasRoot = false;
-		}
-		if (analyze.visits != null) {
-			comm += "visits:"+(+analyze.visits)+"<br>";
-		}
-		if (analyze.winrate != null) {
-			comm += "win:"+((+analyze.winrate)*100).toFixed(1)+"%<br>";
-		}
-		if (analyze.score != null) {
-			comm += "score:"+(+analyze.score).toFixed(1)+"<br>";
-		}
-		if (analyze.moves && analyze.moves.length > 0) {
-			comm += "<h2>pv</h2>";
-			const info = analyze.moves[0];
-			if (info.move != null) {
-				comm += "move:"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(info.move)+"</a><br>";
+		const analyze = parseCgosAnalysis(cgos);
+		if (analyze) {
+			try {
+			comm += "<h1>CGOS analyze</h1>";
+			if (analyze.visits != null || analyze.winrate != null || analyze.score != null) {
+				comm += "<h2>root</h2>";
 			}
-			if (info.visits != null) {
-				comm += "visits:"+(+info.visits)+"<br>";
+			if (analyze.visits != null) {
+				comm += "visits:"+(+analyze.visits)+"<br>";
 			}
-			if (info.winrate != null) {
-				comm += "win:"+((+info.winrate)*100).toFixed(1)+"%<br>";
+			if (analyze.winrate != null) {
+				comm += "win:"+((+analyze.winrate)*100).toFixed(1)+"%<br>";
 			}
-			if (info.score != null) {
-				comm += "score:"+(+info.score).toFixed(1)+"<br>";
+			if (analyze.score != null) {
+				comm += "score:"+(+analyze.score).toFixed(1)+"<br>";
 			}
-			if (info.prior != null) {
-				comm += "prior:"+((+info.prior)*100).toFixed(1)+"%<br>";
+			if (analyze.moves && analyze.moves.length > 0) {
+				comm += "<h2>pv</h2>";
+				const info = analyze.moves[0];
+				if (info.move != null) {
+					comm += "move:"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(info.move)+"</a><br>";
+				}
+				if (info.visits != null) {
+					comm += "visits:"+(+info.visits)+"<br>";
+				}
+				if (info.winrate != null) {
+					comm += "win:"+((+info.winrate)*100).toFixed(1)+"%<br>";
+				}
+				if (info.score != null) {
+					comm += "score:"+(+info.score).toFixed(1)+"<br>";
+				}
+				if (info.prior != null) {
+					comm += "prior:"+((+info.prior)*100).toFixed(1)+"%<br>";
+				}
+				if (info.pv != null) {
+					const moves = info.pv.split(" ");
+					if (info.move && moves[0] != info.move) {
+						moves.unshift(info.move)
+					}
+					comm += "pv:";
+					for (let k = 0; k < moves.length; k++) {
+						comm += " "+(k+1)+":"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(moves[k])+"</a>";
+					}
+					comm += "<br>";
+				}
 			}
-			if (info.pv != null) {
-			  const moves = info.pv.split(" ");
-			  if (info.move && moves[0] != info.move) {
-				moves.unshift(info.move)
-			  }
-			  comm += "pv:";
-			  for (let k = 0; k < moves.length; k++) {
-				comm += " "+(k+1)+":"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(moves[k])+"</a>";
-			  }
-			  comm += "<br>";
+			} catch(error) {
+				console.warn("Unable to render CGOS analysis", error);
 			}
 		}
 	}
