@@ -69,6 +69,9 @@ dbrec: Optional[sqlite3.Connection]
 
 gme: Dict[int, GoGame] = dict()
 
+_sgf_save_tasks: set[asyncio.Task[None]] = set()
+_sgf_save_tails: Dict[int, asyncio.Task[None]] = dict()
+
 defaultRatingAverage = 0.0
 schedule_games_interval = 15.0
 
@@ -488,7 +491,7 @@ def rating(who: str) -> str:
     return strRate(u.rating, u.k)
 
 
-def saveSgf(gid: int, game: Game, sc: Optional[str], err: str) -> None:
+def _saveSgf_sync(gid: int, game: Game, sc: Optional[str], err: str) -> None:
 
     dte = game.ctime.strftime("%Y-%m-%d")
 
@@ -550,6 +553,74 @@ def saveSgf(gid: int, game: Game, sc: Optional[str], err: str) -> None:
                 os.remove(file)
             except OSError:
                 pass
+
+
+async def _saveSgf_async(
+    gid: int,
+    game: Game,
+    sc: Optional[str],
+    err: str,
+    previous: Optional[asyncio.Task[None]],
+) -> None:
+    if previous is not None:
+        try:
+            await previous
+        except asyncio.CancelledError:
+            if not previous.cancelled():
+                raise
+            logger.warning("Previous SGF save was cancelled for game %s", gid)
+        except Exception:
+            logger.exception("Previous SGF save failed for game %s", gid)
+
+    while True:
+        snapshot = Game(
+            game.w,
+            game.b,
+            game.last_move_start_time,
+            game.white_remaining_time,
+            game.black_remaining_time,
+            game.white_rate,
+            game.black_rate,
+            list(game.moves),
+            game.ctime,
+        )
+        await asyncio.to_thread(_saveSgf_sync, gid, snapshot, sc, err)
+        # Requests arriving during the write reuse this task. Flush any moves
+        # added since the snapshot before letting the task finish.
+        if sc is not None or len(game.moves) == len(snapshot.moves):
+            break
+
+
+def saveSgf(
+    gid: int, game: Game, sc: Optional[str], err: str
+) -> Optional[asyncio.Task[None]]:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _saveSgf_sync(gid, game, sc, err)
+        return None
+
+    previous = _sgf_save_tails.get(gid)
+    if sc is None and previous is not None and not previous.done():
+        return previous
+
+    task = loop.create_task(_saveSgf_async(gid, game, sc, err, previous))
+    _sgf_save_tasks.add(task)
+    _sgf_save_tails[gid] = task
+
+    def finish(done: asyncio.Task[None]) -> None:
+        _sgf_save_tasks.discard(done)
+        if _sgf_save_tails.get(gid) is done:
+            del _sgf_save_tails[gid]
+        try:
+            done.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("SGF save failed for game %s", gid)
+
+    task.add_done_callback(finish)
+    return task
 
 
 def gameover(gid: int, sc: str, err: str) -> None:
@@ -1639,6 +1710,10 @@ def schedule_games() -> None:
         ctme = datetime.datetime.now(datetime.timezone.utc)
 
         if os.path.exists(cfg.killFile):
+            if _sgf_save_tasks:
+                logger.info("Waiting for pending SGF saves before shutdown")
+                return
+
             write_web_data_file(ctme)
 
             db.commit()
