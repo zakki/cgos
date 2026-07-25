@@ -30,7 +30,7 @@ import time
 from typing import Any, Dict, List
 
 import jinja2
-from app.config import Configs
+from app.config import SQLITE_TIMEOUT_SECONDS, Configs
 from util.timeutils import now_string
 
 
@@ -379,9 +379,9 @@ else:
     cfg.load(sys.argv[1])
 
 
-# set up a long timeout for transactions
+# Wait up to the configured timeout for a transaction lock.
 try:
-    db = sqlite3.connect(cfg.database_state_file, timeout=40000)
+    db = sqlite3.connect(cfg.database_state_file, timeout=SQLITE_TIMEOUT_SECONDS)
 except sqlite3.Error as e:
     print(f"Error opening {cfg.database_state_file} datbase.")
     raise Exception(e)

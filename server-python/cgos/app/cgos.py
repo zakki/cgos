@@ -31,7 +31,6 @@ import re
 import shutil
 import sqlite3
 import sys
-import time
 import traceback
 import zlib
 from typing import Dict, List, Optional, Tuple
@@ -42,7 +41,7 @@ from util.logutils import getLogger
 from util.timeutils import now_milliseconds, now_seconds, now_string
 
 from .client import Client
-from .config import Configs, MatchMode
+from .config import SQLITE_TIMEOUT_SECONDS, Configs, MatchMode
 from .rating import newrating, strRate
 
 # Setup logger
@@ -71,6 +70,7 @@ gme: Dict[int, GoGame] = dict()
 
 _sgf_save_tasks: set[asyncio.Task[None]] = set()
 _sgf_save_tails: Dict[int, asyncio.Task[None]] = dict()
+_scheduled_game_tasks: set[asyncio.Task[None]] = set()
 
 defaultRatingAverage = 0.0
 schedule_games_interval = 15.0
@@ -127,16 +127,18 @@ def openDatabase() -> None:
     global db
     global dbrec
 
-    # set up a long timeout for transactions
+    # Wait up to the configured timeout for a transaction lock.
     try:
-        db = sqlite3.connect(cfg.database_state_file, timeout=40000)
+        db = sqlite3.connect(cfg.database_state_file, timeout=SQLITE_TIMEOUT_SECONDS)
     except sqlite3.Error as e:
         logger.error(f"Error opening {cfg.database_state_file} datbase.")
         raise Exception(e)
 
     if cfg.game_archive_database is not None:
         try:
-            dbrec = sqlite3.connect(cfg.game_archive_database, timeout=40000)
+            dbrec = sqlite3.connect(
+                cfg.game_archive_database, timeout=SQLITE_TIMEOUT_SECONDS
+            )
         except sqlite3.Error as e:
             logger.error(f"Error opening {cfg.game_archive_database} datbase.")
             raise Exception(e)
@@ -1762,17 +1764,7 @@ def write_web_data_file(ctme: datetime.datetime) -> None:
         # ------------------------
         atme = ctme - datetime.timedelta(seconds=3600 * 4)  # get 4 hours worth of games
         lutme = atme.strftime("%Y-%m-%d %H:%M:%S")
-        for (
-            gid,
-            w,
-            wr,
-            b,
-            br,
-            dte,
-            wtu,
-            btu,
-            res,
-        ) in db.execute(
+        for (gid, w, wr, b, br, dte, wtu, btu, res,) in db.execute(
             "SELECT gid, w, wr, b, br, dte, wtu, btu, res FROM games WHERE dte >= ?",
             (lutme,),
         ):
@@ -1876,6 +1868,36 @@ def start_game(game: Game) -> None:
 
     nsend(ctm, f"genmove {c} {tl}")
     act[ctm].msg_state = "genmove"
+
+
+async def _start_scheduled_games() -> None:
+    await asyncio.sleep(3.0)
+
+    view_count = len(viewers.vact)
+    logger.info(f"Active viewers: {view_count}")
+
+    # gentlemen, start your clocks!
+    # -------------------------------------
+    # [clock format [seconds] -format "%Y-%m-%d %H:%M:%S" -timezone :UTC]
+    for gid, rec in list(games.items()):
+        logger.info(f"match-> {rec.w}({ rating(rec.w) })   {rec.b}({ rating(rec.b) })")
+        start_game(rec)
+
+
+def _schedule_scheduled_games() -> None:
+    task = asyncio.create_task(_start_scheduled_games())
+    _scheduled_game_tasks.add(task)
+
+    def finish(done: asyncio.Task[None]) -> None:
+        _scheduled_game_tasks.discard(done)
+        try:
+            done.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("Scheduled game startup failed")
+
+    task.add_done_callback(finish)
 
 
 def match_games(ctme: datetime.datetime) -> None:
@@ -1987,21 +2009,7 @@ def match_games(ctme: datetime.datetime) -> None:
 
         db.commit()
 
-        # add a 3 second delay to let all programs complete setup.
-        # ------------------------------------------------------
-
-        time.sleep(3000 / 1000)
-
-        view_count = len(viewers.vact)
-        logger.info(f"Active viewers: {view_count}")
-
-        # gentlemen, start your clocks!
-        # -------------------------------------
-        # [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S" -timezone :UTC]
-        for gid, rec in games.items():
-            # wp, bp = rec
-            logger.info(f"match-> {rec.w}({rating(rec.w)})   {rec.b}({rating(rec.b)})")
-            start_game(rec)
+        _schedule_scheduled_games()
 
 
 async def schedule_games_task() -> None:
