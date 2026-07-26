@@ -69,7 +69,9 @@ Additional rules:
 ## 10. Interaction & fail-safes
 - When TV mode is active, hide pointer tooltips and lock manual board navigation to avoid sudden jumps mid-broadcast.
 - If fonts, winrate graphs, or stats components are disabled because the layout is `wgo-small`, TV mode still runs but only toggles overlays that exist (detected via feature flags on the CgosAnalysisContext snapshot).
-- When data fetching stalls (no SGF updates for `tv.idleTimeout` = 5 minutes), display an overlay "Waiting for new moves" and keep ownership off to avoid burn-in.
+- When data fetching stalls or a game ends, keep the TV cycle running. Finished
+  games are removed by the list view's configured game-count limit, so TV mode
+  must not obscure them with an idle overlay.
 
 ## 11. Required changes under `wgo/`
 1. **CgosAnalysisContext API**
@@ -91,7 +93,7 @@ Additional rules:
 - Create a shared module exporting `createTvSpotlight(player, options)` returning `{ start(), stop(), isActive(), setCycleConfig() }`.
 - Options include:
   - `cycleTimings` – parsed from defaults or query params.
-  - `maxCandidates`, `ownershipFadeMs`, `idleTimeout`.
+  - `maxCandidates`, `ownershipFadeMs`.
   - `colorOrderStrategy` – `"current-first"` vs `"strict-alternate"`.
 - Internally use `requestAnimationFrame` or `setTimeout` chain to drive phases; rely on the new WGo APIs to toggle overlays and highlight moves.
 

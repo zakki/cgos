@@ -15,7 +15,6 @@
 		readingPerCandidateMs: 3500,
 		readingMaxCandidates: 2,
 		ownershipFadeMs: 350,
-		idleTimeout: 5 * 60 * 1000,
 		staggerOffsetMs: 0,
 		colorOrderStrategy: "current-first"
 	});
@@ -69,11 +68,6 @@
 				source.ownershipFadeMs,
 				DEFAULTS.ownershipFadeMs,
 				true
-			),
-			idleTimeout: positiveNumber(
-				source.idleTimeout,
-				DEFAULTS.idleTimeout,
-				false
 			),
 			staggerOffsetMs: positiveNumber(
 				source.staggerOffsetMs,
@@ -141,24 +135,6 @@
 		throw new Error("TV mode requires a player with CGOS analysis");
 	}
 
-	function createWaitingOverlay(element) {
-		if (!element || !element.appendChild) return null;
-		const overlay = document.createElement("div");
-		overlay.className = "cgos-tv-waiting";
-		overlay.textContent = "Waiting for new moves";
-		overlay.hidden = true;
-		overlay.setAttribute("role", "status");
-		overlay.style.cssText =
-			"position:absolute;inset:0;z-index:1000;display:flex;" +
-			"align-items:center;justify-content:center;background:rgba(0,0,0,.55);" +
-			"color:white;font:600 1.2em sans-serif;pointer-events:none";
-		if (getComputedStyle(element).position === "static") {
-			element.style.position = "relative";
-		}
-		element.appendChild(overlay);
-		return overlay;
-	}
-
 	function createTvSpotlight(player, options = {}) {
 		const resolved = resolvePlayer(player);
 		const basic = resolved.basic;
@@ -168,11 +144,8 @@
 		let active = false;
 		let destroyed = false;
 		let timer = null;
-		let idleTimer = null;
-		let lastMoveAt = Date.now();
 		let firstColor = null;
 		let strictFirstColor = null;
-		let waitingOverlay = null;
 		let sequence = [];
 		let sequenceIndex = 0;
 
@@ -198,37 +171,6 @@
 				clearTimeout(timer);
 				timer = null;
 			}
-		}
-
-		function clearIdleTimer() {
-			if (idleTimer != null) {
-				clearTimeout(idleTimer);
-				idleTimer = null;
-			}
-		}
-
-		function hideWaiting() {
-			if (waitingOverlay) waitingOverlay.hidden = true;
-			if (element) element.classList.remove("tv-idle");
-		}
-
-		function showWaiting() {
-			if (!active) return;
-			clearTimer();
-			neutral();
-			if (!waitingOverlay) waitingOverlay = createWaitingOverlay(element);
-			if (waitingOverlay) waitingOverlay.hidden = false;
-			if (element) element.classList.add("tv-idle");
-		}
-
-		function armIdleTimer() {
-			clearIdleTimer();
-			const remaining = config.idleTimeout - (Date.now() - lastMoveAt);
-			if (remaining <= 0) {
-				showWaiting();
-				return;
-			}
-			idleTimer = setTimeout(showWaiting, remaining);
 		}
 
 		function apply(overrides) {
@@ -322,10 +264,6 @@
 
 		function runNextPhase() {
 			if (!active) return;
-			if (Date.now() - lastMoveAt >= config.idleTimeout) {
-				showWaiting();
-				return;
-			}
 			if (sequenceIndex >= sequence.length) {
 				neutral();
 				sequence = buildSequence();
@@ -366,9 +304,6 @@
 		function restart(color) {
 			if (!active) return;
 			firstColor = color;
-			lastMoveAt = Date.now();
-			hideWaiting();
-			armIdleTimer();
 			neutral();
 			sequence = buildSequence();
 			sequenceIndex = 0;
@@ -385,7 +320,6 @@
 			}
 			if (active) return;
 			active = true;
-			lastMoveAt = Date.now();
 			const current =
 				typeof analysis.getSnapshot === "function"
 					? analysis.getSnapshot()
@@ -397,7 +331,6 @@
 			neutral();
 			sequence = buildSequence();
 			sequenceIndex = 0;
-			armIdleTimer();
 			schedule(runNextPhase, config.neutralMs + config.staggerOffsetMs);
 		}
 
@@ -405,9 +338,7 @@
 			if (!active) return;
 			active = false;
 			clearTimer();
-			clearIdleTimer();
 			basic.removeEventListener("moveplayed", onMovePlayed);
-			hideWaiting();
 			clearHighlight();
 			clearSnapshot();
 			analysis.clearOverrides(TV_OVERRIDE_SOURCE);
@@ -419,10 +350,6 @@
 		function destroy() {
 			stop();
 			destroyed = true;
-			if (waitingOverlay && waitingOverlay.parentNode) {
-				waitingOverlay.parentNode.removeChild(waitingOverlay);
-			}
-			waitingOverlay = null;
 		}
 
 		function setCycleConfig(nextOptions) {
