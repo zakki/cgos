@@ -10,4 +10,6 @@ This directory contains a customized build of [WGo.js](http://wgo.waltheri.net) 
 
 ## Deployment
 
-Running `make install` copies the generated files and HTML pages into `/home/cgosboar/public_html/` for use on the server.
+Running `make install` copies the generated files and HTML pages into
+`/home/cgosboar/public_html/` for use on the server. Set `WEB_ROOT` to install
+elsewhere, for example `make install WEB_ROOT=/srv/www/cgos`.
