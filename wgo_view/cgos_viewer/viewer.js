@@ -190,7 +190,7 @@
 				prevUpdateChecked = updateCheckbox.checked;
 				updateCheckbox.checked = true;
 				updateCheckbox.disabled = true;
-				player.updatePollHandler();
+				if (!prevUpdateChecked) player.updatePollHandler();
 			}
 			if (touchCheckbox) touchCheckbox.disabled = true;
 			if (stoneStyleSelect) stoneStyleSelect.disabled = true;
@@ -214,7 +214,7 @@
 			if (updateCheckbox) {
 				updateCheckbox.disabled = false;
 				updateCheckbox.checked = prevUpdateChecked;
-				player.updatePollHandler();
+				if (!prevUpdateChecked) player.updatePollHandler();
 			}
 			if (touchCheckbox) touchCheckbox.disabled = false;
 			if (stoneStyleSelect) stoneStyleSelect.disabled = false;

@@ -255,14 +255,16 @@
 		}
 
 		updatePollHandler() {
+			if (this.pollHandlerId != null) {
+				window.clearInterval(this.pollHandlerId);
+				this.pollHandlerId = null;
+			}
 			if (this.updateCheckbox.checked) {
 				this.pollSgf();
 				this.pollHandlerId = window.setInterval(
 					() => this.pollSgf(),
 					POLL_INTERVAL
 				);
-			} else {
-				window.clearInterval(this.pollHandlerId);
 			}
 		}
 
