@@ -84,9 +84,9 @@ properties["SZ"] = function(kifu, node, value) {
 }
 
 // Game info properties
-properties["BR"] = properties["WR"] = sgf_player_info.bind(this, "rank", "BR");
-properties["PB"] = properties["PW"] = sgf_player_info.bind(this, "name", "PB");
-properties["BT"] = properties["WT"] = sgf_player_info.bind(this, "team", "BT");
+properties["BR"] = properties["WR"] = sgf_player_info.bind(undefined, "rank", "BR");
+properties["PB"] = properties["PW"] = sgf_player_info.bind(undefined, "name", "PB");
+properties["BT"] = properties["WT"] = sgf_player_info.bind(undefined, "team", "BT");
 properties["TM"] =  function(kifu, node, value, ident) {
 	kifu.info[ident] = value[0];
 	node.BL = value[0];

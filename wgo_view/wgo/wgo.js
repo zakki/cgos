@@ -242,11 +242,14 @@ const theme_variable = function(key, board) {
 	return typeof board.theme[key] == "function" ? board.theme[key](board) : board.theme[key];
 }
 
+// Shrink only stone graphics and shadows; keep markup and ownership sizes unchanged.
+const STONE_DRAW_SCALE = 0.9;
+
 const shadow_handler = {
 	draw: function(args, board) {
 		const xr = board.getX(args.x),
 			yr = board.getY(args.y),
-			sr = board.stoneRadius;
+			sr = board.stoneRadius*STONE_DRAW_SCALE;
 
 		if (sr < 10) return;
 
@@ -277,7 +280,7 @@ const shadow_handler_realistic = {
 	draw: function(args, board) {
 		const xr = board.getX(args.x),
 			yr = board.getY(args.y),
-			sr = board.stoneRadius,
+			sr = board.stoneRadius*STONE_DRAW_SCALE,
 			lsX = 1.0,
 			lsY = -5.0,
 			blur = 5.0;
@@ -413,7 +416,7 @@ Board.drawHandlers = {
 			draw: function(args, board) {
 				const xr = board.getX(args.x),
 					yr = board.getY(args.y),
-					sr = board.stoneRadius;
+					sr = board.stoneRadius*STONE_DRAW_SCALE;
 				let radgrad;
 
 				// set stone texture
@@ -444,7 +447,7 @@ Board.drawHandlers = {
 			draw: function(args, board) {
 				const xr = board.getX(args.x),
 					yr = board.getY(args.y),
-					sr = board.stoneRadius;
+					sr = board.stoneRadius*STONE_DRAW_SCALE;
 				let radgrad;
 
 				if(args.c == WGo.W) {
@@ -487,7 +490,7 @@ Board.drawHandlers = {
 			draw: function(args, board) {
 				const xr = board.getX(args.x),
 					yr = board.getY(args.y),
-					sr = board.stoneRadius;
+					sr = board.stoneRadius*STONE_DRAW_SCALE;
 
 				const whiteCount = board.whiteStoneGraphic.length;
 				const blackCount = board.blackStoneGraphic.length;
@@ -560,7 +563,7 @@ Board.drawHandlers = {
 			draw: function(args, board) {
 				const xr = board.getX(args.x),
 					yr = board.getY(args.y),
-					sr = board.stoneRadius;
+					sr = board.stoneRadius*STONE_DRAW_SCALE;
 
 				let radgrad;
 				if(args.c == WGo.W) {
@@ -586,7 +589,7 @@ Board.drawHandlers = {
 	SHELL: {
 		stone: {
 			draw: function(args, board) {
-				const sr = board.stoneRadius;
+				const sr = board.stoneRadius*STONE_DRAW_SCALE;
 
 				shell_seed = shell_seed || Math.ceil(Math.random()*9999999);
 
@@ -689,7 +692,7 @@ Board.drawHandlers = {
 			draw: function(args, board) {
 				const xr = board.getX(args.x),
 					yr = board.getY(args.y),
-					sr = board.stoneRadius,
+					sr = board.stoneRadius*STONE_DRAW_SCALE,
 					lw = theme_variable("markupLinesWidth", board) || 1;
 
 				if(args.c == WGo.W) this.fillStyle = "white";

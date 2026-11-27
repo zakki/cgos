@@ -185,32 +185,41 @@ const OwnershipLayer = WGo.extendClass(WGo.Board.CanvasLayer, function () {
 
 OwnershipLayer.prototype.draw = function (board) {
 	if (!board._cgosMode) return;
+	const heatmap = board._cgosOwnershipHeatmap;
+	this.element.style.zIndex = heatmap ? 150 : 400;
 	if (board._cgosOwnership) {
 		const CHARS =
 			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-		const COLORS = [WGo.B, WGo.W];
-		for (let i = 0; i < 2; i++) {
-			const c = COLORS[i];
-			if (c === WGo.B) this.context.fillStyle = "rgba(0, 0, 0, 0.5)";
-			else this.context.fillStyle = "rgba(255, 255, 255, 0.5)";
-
-			for (let j = 0; j < board._cgosOwnership.length; j++) {
-				let m = CHARS.indexOf(board._cgosOwnership[j]);
-				if (m < 0) break;
-				m = (m / 62) * 2 - 1.0;
-				if (this._cgosColor == WGo.W) m = -m;
-				if (board._cgosColor == WGo.W) m *= -1;
-				const x = j % board.size;
-				const y = (j / board.size) | 0;
-				const xo = board.getX(x);
-				const yo = board.getY(y);
+		const length = Math.min(board._cgosOwnership.length, board.size ** 2);
+		for (let j = 0; j < length; j++) {
+			let m = CHARS.indexOf(board._cgosOwnership[j]);
+			if (m < 0) break;
+			m = (m / 62) * 2 - 1.0;
+			if (board._cgosColor == WGo.W) m *= -1;
+			const x = j % board.size;
+			const y = (j / board.size) | 0;
+			if (heatmap) {
+				const alpha = Math.min(Math.abs(m), 1) * 0.8;
+				this.context.fillStyle =
+					m > 0
+						? `rgba(0, 114, 178, ${alpha})`
+						: `rgba(170, 51, 119, ${alpha})`;
+				// Shared pixel boundaries keep adjacent cells gap-free on resize.
+				const left = Math.round(board.getX(x - 0.5));
+				const top = Math.round(board.getY(y - 0.5));
+				const right = Math.round(board.getX(x + 0.5));
+				const bottom = Math.round(board.getY(y + 0.5));
+				this.context.fillRect(left, top, right - left, bottom - top);
+			} else {
+				this.context.fillStyle =
+					m > 0 ? "rgba(0, 0, 0, 0.5)" : "rgba(255, 255, 255, 0.5)";
 				const sr = board.stoneRadius * Math.abs(m) * 0.8;
-				if (c == WGo.B) {
-					if (m < 0) continue;
-				} else {
-					if (m > 0) continue;
-				}
-				this.context.fillRect(xo - sr, yo - sr, 2 * sr, 2 * sr);
+				this.context.fillRect(
+					board.getX(x) - sr,
+					board.getY(y) - sr,
+					2 * sr,
+					2 * sr
+				);
 			}
 		}
 	}
@@ -227,6 +236,7 @@ export const CgosAnalysisContext = function (player, board) {
 
 	this.showStats = true;
 	this.showOwnership = true;
+	this.legacyOwnership = false;
 	this.showBlackWinrate = true;
 	this.showBlackScore = true;
 	this.showWhiteWinrate = true;
@@ -243,7 +253,7 @@ export const CgosAnalysisContext = function (player, board) {
 	this._highlightTimer = null;
 
 	this.ownershipLayer = new OwnershipLayer();
-	this.board.addLayer(this.ownershipLayer, 400);
+	this.board.addLayer(this.ownershipLayer, 150);
 	if (typeof this._emitSettingsEvent === "function") {
 		this._emitSettingsEvent("init");
 	}
@@ -550,6 +560,7 @@ CgosControl.widgets = [];
 	const menuItems = [
 		["cgos-stats", "showStats"],
 		["cgos-ownership", "showOwnership"],
+		["cgos-ownership-legacy", "legacyOwnership"],
 		["cgos-bwinrate", "showBlackWinrate"],
 		["cgos-bscore", "showBlackScore"],
 		["cgos-wwinrate", "showWhiteWinrate"],
@@ -620,6 +631,7 @@ WGo.i18n.en["cgos"] = "CGOS mode";
 WGo.i18n.en["cgos-switchmarker"] = "Switch marker";
 WGo.i18n.en["cgos-stats"] = "Move stats overlay";
 WGo.i18n.en["cgos-ownership"] = "Ownership overlay";
+WGo.i18n.en["cgos-ownership-legacy"] = "Legacy ownership (black/white squares)";
 WGo.i18n.en["cgos-bwinrate"] = "Black winrate graph";
 WGo.i18n.en["cgos-bscore"] = "Black score graph";
 WGo.i18n.en["cgos-wwinrate"] = "White winrate graph";
@@ -696,6 +708,9 @@ const update_board = function (e) {
 		return;
 	}
 	this._cgos.board._cgosMode = true;
+	this._cgos.board._cgosOwnershipHeatmap = !this._cgos.legacyOwnership;
+	this._cgos.board._cgosColor = 0;
+	this._cgos.board._cgosOwnership = null;
 
 	const node = e.node;
 	const moveColor = node && node.move ? node.move.c : 0;
@@ -776,6 +791,17 @@ const prepare_dom = function (player) {
 const WIDTH = 400;
 const HEIGHT = 100;
 
+const GRAPH_COLORS = {
+	black: "#0072b2",
+	white: "#aa3377",
+	background: "#f0f0f0",
+	zeroLine: "#666666",
+	gridLine: "#cccccc",
+	axisLabel: "#999999",
+	cursor: "#3333ff",
+	legendBackground: "#ffffff"
+};
+
 function prepare_dom_box(type, player) {
 	this[type] = {};
 	const self = this;
@@ -787,7 +813,10 @@ function prepare_dom_box(type, player) {
 
 	t.graph = document.createElementNS(SVG, "svg");
 	t.graph.setAttribute("viewBox", "-5 -5 410 110");
-	t.graph.setAttribute("style", "background-color:#f0f0f0;");
+	t.graph.setAttribute(
+		"style",
+		`background-color:${GRAPH_COLORS.background};`
+	);
 	t.box.appendChild(t.graph);
 	const pt = t.graph.createSVGPoint();
 	t.graph.onclick = function (e) {
@@ -804,7 +833,7 @@ function prepare_dom_box(type, player) {
 		line.setAttribute("y1", 50);
 		line.setAttribute("x2", WIDTH);
 		line.setAttribute("y2", 50);
-		line.setAttribute("stroke", "#666666");
+		line.setAttribute("stroke", GRAPH_COLORS.zeroLine);
 		line.setAttribute("stroke-width", 2);
 		t.graph.appendChild(line);
 	}
@@ -816,7 +845,7 @@ function prepare_dom_box(type, player) {
 			WIDTH + 10,
 			r,
 			10,
-			"#999999"
+			GRAPH_COLORS.axisLabel
 		);
 		label.setAttribute("alignment-baseline", "middle");
 		label.setAttribute("text-anchor", "end");
@@ -827,14 +856,14 @@ function prepare_dom_box(type, player) {
 		line.setAttribute("y1", r);
 		line.setAttribute("x2", WIDTH);
 		line.setAttribute("y2", r);
-		line.setAttribute("stroke", "#cccccc");
+		line.setAttribute("stroke", GRAPH_COLORS.gridLine);
 		line.setAttribute("stroke-width", 1);
 		t.graph.appendChild(line);
 	}
 
 	const blackScore = document.createElementNS(SVG, "polyline");
 	blackScore.setAttribute("points", "0,0 0,0");
-	blackScore.setAttribute("stroke", "#ff6666");
+	blackScore.setAttribute("stroke", GRAPH_COLORS.black);
 	blackScore.setAttribute("stroke-width", 1);
 	blackScore.setAttribute("fill", "none");
 	t.blackScore = blackScore;
@@ -842,7 +871,7 @@ function prepare_dom_box(type, player) {
 
 	const whiteScore = document.createElementNS(SVG, "polyline");
 	whiteScore.setAttribute("points", "0,0 0,0");
-	whiteScore.setAttribute("stroke", "#66ff66");
+	whiteScore.setAttribute("stroke", GRAPH_COLORS.white);
 	whiteScore.setAttribute("stroke-width", 1);
 	whiteScore.setAttribute("fill", "none");
 	t.whiteScore = whiteScore;
@@ -850,7 +879,7 @@ function prepare_dom_box(type, player) {
 
 	const blackWinrate = document.createElementNS(SVG, "polyline");
 	blackWinrate.setAttribute("points", "0,0 0,0");
-	blackWinrate.setAttribute("stroke", "#ff0000");
+	blackWinrate.setAttribute("stroke", GRAPH_COLORS.black);
 	blackWinrate.setAttribute("stroke-width", 3);
 	blackWinrate.setAttribute("fill", "none");
 	t.blackWinrate = blackWinrate;
@@ -858,7 +887,7 @@ function prepare_dom_box(type, player) {
 
 	const whiteWinrate = document.createElementNS(SVG, "polyline");
 	whiteWinrate.setAttribute("points", "0,0 0,0");
-	whiteWinrate.setAttribute("stroke", "#006600");
+	whiteWinrate.setAttribute("stroke", GRAPH_COLORS.white);
 	whiteWinrate.setAttribute("stroke-width", 3);
 	whiteWinrate.setAttribute("fill", "none");
 	t.whiteWinrate = whiteWinrate;
@@ -869,7 +898,7 @@ function prepare_dom_box(type, player) {
 	cursor.setAttribute("y", 0);
 	cursor.setAttribute("width", 1);
 	cursor.setAttribute("height", 100);
-	cursor.setAttribute("stroke", "#3333ff");
+	cursor.setAttribute("stroke", GRAPH_COLORS.cursor);
 	cursor.setAttribute("fill", "none");
 	t.cursor = cursor;
 	t.graph.appendChild(cursor);
@@ -901,7 +930,7 @@ function prepare_dom_box(type, player) {
 		box.setAttribute("width", 150);
 		box.setAttribute("height", 35);
 		box.setAttribute("fill-opacity", "0.5");
-		box.setAttribute("fill", "#ffffff");
+		box.setAttribute("fill", GRAPH_COLORS.legendBackground);
 		t.graph.appendChild(box);
 	}
 
@@ -912,26 +941,37 @@ function prepare_dom_box(type, player) {
 		box.setAttribute("width", 150);
 		box.setAttribute("height", 110);
 		box.setAttribute("fill-opacity", "0.5");
-		box.setAttribute("fill", "#ffffff");
+		box.setAttribute("fill", GRAPH_COLORS.legendBackground);
 		t.graph.appendChild(box);
 	}
 
-	t.blackName = createLabel("B:", 0, 7, 15, "#cc0000", "legend-player-b");
+	t.blackName = createLabel(
+		"B:",
+		0,
+		7,
+		15,
+		GRAPH_COLORS.black,
+		"legend-player-b"
+	);
 	t.graph.appendChild(t.blackName);
 
 	{
-		t.graph.appendChild(createLabel("Score", 0, 20, 10, "#cc0000"));
+		t.graph.appendChild(
+			createLabel("Score", 0, 20, 10, GRAPH_COLORS.black)
+		);
 		const blackScore = document.createElementNS(SVG, "polygon");
 		blackScore.setAttribute("points", "30,20 60,20, 60,15 30,15");
-		blackScore.setAttribute("stroke", "#ff6666");
+		blackScore.setAttribute("stroke", GRAPH_COLORS.black);
 		blackScore.setAttribute("stroke-width", 1);
 		blackScore.setAttribute("fill", "none");
 		t.graph.appendChild(blackScore);
 
-		t.graph.appendChild(createLabel("Winrate", 70, 20, 10, "#cc0000"));
+		t.graph.appendChild(
+			createLabel("Winrate", 70, 20, 10, GRAPH_COLORS.black)
+		);
 		const blackWinrate = document.createElementNS(SVG, "polyline");
 		blackWinrate.setAttribute("points", "110,18 130,18");
-		blackWinrate.setAttribute("stroke", "#ff0000");
+		blackWinrate.setAttribute("stroke", GRAPH_COLORS.black);
 		blackWinrate.setAttribute("stroke-width", 3);
 		blackWinrate.setAttribute("fill", "none");
 		t.graph.appendChild(blackWinrate);
@@ -941,23 +981,27 @@ function prepare_dom_box(type, player) {
 			0,
 			100,
 			15,
-			"#00cc00",
+			GRAPH_COLORS.white,
 			"legend-player-w"
 		);
 		t.graph.appendChild(t.whiteName);
 
-		t.graph.appendChild(createLabel("Score", 0, 85, 10, "#00cc00"));
+		t.graph.appendChild(
+			createLabel("Score", 0, 85, 10, GRAPH_COLORS.white)
+		);
 		const whiteScore = document.createElementNS(SVG, "polygon");
 		whiteScore.setAttribute("points", "30,85 60,85 60,80 30,80");
-		whiteScore.setAttribute("stroke", "#66ff66");
+		whiteScore.setAttribute("stroke", GRAPH_COLORS.white);
 		whiteScore.setAttribute("stroke-width", 1);
 		whiteScore.setAttribute("fill", "none");
 		t.graph.appendChild(whiteScore);
 
-		t.graph.appendChild(createLabel("Winrate", 70, 85, 10, "#00cc00"));
+		t.graph.appendChild(
+			createLabel("Winrate", 70, 85, 10, GRAPH_COLORS.white)
+		);
 		const whiteWinrate = document.createElementNS(SVG, "polyline");
 		whiteWinrate.setAttribute("points", "110,83 130,83");
-		whiteWinrate.setAttribute("stroke", "#006600");
+		whiteWinrate.setAttribute("stroke", GRAPH_COLORS.white);
 		whiteWinrate.setAttribute("stroke-width", 3);
 		whiteWinrate.setAttribute("fill", "none");
 		t.graph.appendChild(whiteWinrate);
