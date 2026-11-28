@@ -52,8 +52,16 @@ const applyHighlightPv = function (context, moveInfo) {
 	)
 		return;
 	const game = context.player.kifuReader.game;
+	// infoList belongs to the rendered snapshot, which may be an older node
+	// (TV mode shows the opponent's previous analysis). Its first PV move is
+	// played by that snapshot's mover, not necessarily by -game.turn.
+	const firstColor =
+		context.board._cgosColor === WGo.B ||
+		context.board._cgosColor === WGo.W
+			? context.board._cgosColor
+			: -game.turn;
 	context._last_mark = moveInfo.pv.flatMap(function (m, i) {
-		const turn = i % 2 == 0 ? -game.turn : game.turn;
+		const turn = i % 2 == 0 ? firstColor : -firstColor;
 		return [
 			{
 				type: "MONO",
@@ -246,7 +254,8 @@ export const CgosAnalysisContext = function (player, board) {
 	this._activeOverrides = {};
 	this._currentSnapshot = null;
 	this._colorSnapshots = {};
-	this._lastMoveNodeId = null;
+	this._lastMoveNumber = null;
+	this._lastMoveKey = null;
 	this._snapshotOverride = null;
 	this._forcedHighlightActive = false;
 	this._forcedHighlightIndex = -1;
@@ -743,18 +752,33 @@ const update_board = function (e) {
 		this._cgos._colorSnapshots[snapshot.color] = snapshot;
 	}
 	this._cgos._renderActiveSnapshot();
-	const nodeId = snapshot ? snapshot.nodeId : null;
-	if (nodeId && nodeId !== this._cgos._lastMoveNodeId) {
-		this._cgos._lastMoveNodeId = nodeId;
-		if (snapshot && snapshot.color != null && this.player) {
-			this.player.dispatchEvent({
-				type: "moveplayed",
-				target: this.player,
-				color: snapshot.color,
-				nodeId: nodeId,
-				moveNumber:
-					e.path && typeof e.path.m === "number" ? e.path.m : null
-			});
+	// Fire "moveplayed" only when a genuinely new move appears. Polling
+	// reloads the whole SGF (new node objects every time) and kifuLoaded
+	// navigates last/previous/next, so node identity cannot be used here.
+	const moveNumber =
+		e.path && typeof e.path.m === "number" ? e.path.m : null;
+	if (snapshot && snapshot.color != null && moveNumber != null) {
+		const move = node.move;
+		const moveKey =
+			moveNumber + ":" + move.x + ":" + move.y + ":" + move.c;
+		const lastNumber = this._cgos._lastMoveNumber;
+		const isNewMove =
+			lastNumber == null ||
+			moveNumber > lastNumber ||
+			(moveNumber === lastNumber &&
+				moveKey !== this._cgos._lastMoveKey);
+		if (isNewMove) {
+			this._cgos._lastMoveNumber = moveNumber;
+			this._cgos._lastMoveKey = moveKey;
+			if (this.player) {
+				this.player.dispatchEvent({
+					type: "moveplayed",
+					target: this.player,
+					color: snapshot.color,
+					nodeId: snapshot.nodeId,
+					moveNumber: moveNumber
+				});
+			}
 		}
 	}
 };

@@ -419,10 +419,12 @@
 	let pollHandlerId = null;
 	function updatePollHandler() {
 		if (updateCheckbox.checked) {
+			if (pollHandlerId !== null) return;
 			pollWebData();
 			pollHandlerId = window.setInterval(pollWebData, POLL_INTERVAL);
 		} else {
 			window.clearInterval(pollHandlerId);
+			pollHandlerId = null;
 		}
 	}
 
