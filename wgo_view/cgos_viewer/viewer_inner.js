@@ -128,6 +128,9 @@
 				};
 			}
 			this.updatePollHandler();
+			// Firefox can restore an unchecked checkbox after a reload (e.g. after
+			// stop() at game end). Always load once, even with polling disabled.
+			if (!this.updateCheckbox.checked) this.pollSgf();
 			// Initialize touch mode
 			this.setTouchMode(this.touchMode);
 		}
