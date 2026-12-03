@@ -10,7 +10,9 @@ from app.client import Client
 class TestLoginTimeout(IsolatedAsyncioTestCase):
     def setUp(self):
         self.writer = Mock()
-        self.writer.is_closing.return_value = False
+        self.writer.is_closing.side_effect = lambda: self.closed
+        self.writer.close.side_effect = lambda: setattr(self, "closed", True)
+        self.closed = False
         self.writer.drain = AsyncMock()
         self.reader = asyncio.StreamReader()
         self.state = patch.multiple(
@@ -84,6 +86,35 @@ class TestLoginTimeout(IsolatedAsyncioTestCase):
         with patch.object(cgos, "LOGIN_TIMEOUT_SECONDS", 0):
             await cgos.accept_connection(self.reader, self.writer)
         self.writer.close.assert_called_once()
+        self.assertFalse(cgos.act)
+        self.assertEqual(asyncio.all_tasks(), before)
+
+    async def test_protocol_error_is_delivered_before_connection_closes(self):
+        messages = []
+        self.writer.write.side_effect = messages.append
+        self.reader.feed_data(b"invalid-protocol\n")
+        await cgos.accept_connection(self.reader, self.writer)
+        self.assertIn(b"Error: invalid response\n", messages)
+        self.assertTrue(self.closed)
+        self.assertFalse(cgos.act)
+
+    async def test_stalled_final_message_has_a_bounded_flush_time(self):
+        blocked = asyncio.Event()
+        self.writer.drain = AsyncMock(side_effect=blocked.wait)
+        self.reader.feed_data(b"invalid-protocol\n")
+        with patch.object(cgos, "CONNECTION_CLOSE_TIMEOUT_SECONDS", 0):
+            await cgos.accept_connection(self.reader, self.writer)
+        self.assertTrue(self.closed)
+        self.assertFalse(cgos.act)
+
+    async def test_close_without_send_releases_connection_and_tasks(self):
+        before = asyncio.all_tasks()
+        task = asyncio.create_task(cgos.accept_connection(self.reader, self.writer))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        cgos.act["0"].sock.close()
+        await asyncio.wait_for(task, 1.0)
+        self.assertTrue(self.closed)
         self.assertFalse(cgos.act)
         self.assertEqual(asyncio.all_tasks(), before)
 

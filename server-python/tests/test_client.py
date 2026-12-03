@@ -2,8 +2,8 @@ import asyncio
 import sqlite3
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, Mock, patch
 
 from app import cgos, client as client_module
 from app.client import Client
@@ -57,3 +57,78 @@ class TestClientQueue(TestCase):
         self.assertFalse(self.client.alive)
         with self.assertRaises(asyncio.QueueFull):
             self.client._writeQueue.put_nowait("extra\n")
+
+
+class TestClientClose(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.writer = Mock()
+        self.writer.is_closing.return_value = False
+        self.writer.drain = AsyncMock()
+        self.client = Client(Mock(), self.writer, "test")
+        logger = patch.object(client_module, "logger")
+        logger.start()
+        self.addCleanup(logger.stop)
+
+    async def test_close_wakes_idle_writer_and_closes_socket(self):
+        task = asyncio.create_task(self.client.writeTask())
+        await asyncio.sleep(0)
+        self.client.close()
+        await asyncio.wait_for(task, 1.0)
+        self.writer.close.assert_called_once()
+        self.assertFalse(self.client.alive)
+
+    async def test_close_delivers_all_queued_messages_in_order(self):
+        self.client.send("info goodbye")
+        self.client.send("Error: invalid response")
+        self.client.close()
+        await self.client.writeTask()
+        self.assertEqual(
+            [call.args[0] for call in self.writer.write.call_args_list],
+            [b"info goodbye\n", b"Error: invalid response\n"],
+        )
+        self.writer.close.assert_called_once()
+
+    async def test_close_delivers_messages_when_queue_is_full(self):
+        self.client._writeQueue = asyncio.Queue(2)
+        self.client.send("first")
+        self.client.send("last")
+        self.client.close()
+        await self.client.writeTask()
+        self.assertEqual(
+            [call.args[0] for call in self.writer.write.call_args_list],
+            [b"first\n", b"last\n"],
+        )
+        self.writer.close.assert_called_once()
+
+    async def test_repeated_close_and_send_after_close(self):
+        self.client.close()
+        self.client.close()
+        self.assertFalse(self.client.send("too late"))
+        await self.client.writeTask()
+        self.writer.write.assert_not_called()
+        self.writer.close.assert_called_once()
+
+    async def test_cancelled_writer_still_closes_socket(self):
+        task = asyncio.create_task(self.client.writeTask())
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.writer.close.assert_called_once()
+        self.assertFalse(self.client.alive)
+
+    async def test_drain_error_still_closes_socket(self):
+        self.writer.drain.side_effect = ConnectionResetError("peer disconnected")
+        self.client.send("message")
+        await self.client.writeTask()
+        self.writer.close.assert_called_once()
+        self.assertFalse(self.client.alive)
+
+    async def test_slow_peer_cannot_block_writer_forever(self):
+        self.writer.drain = AsyncMock(side_effect=asyncio.Event().wait)
+        self.client.send("message")
+        self.client.close()
+        with patch.object(client_module, "WRITE_TIMEOUT_SECONDS", 0):
+            await asyncio.wait_for(self.client.writeTask(), 1.0)
+        self.writer.close.assert_called_once()
+        self.assertFalse(self.client.alive)

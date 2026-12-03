@@ -254,6 +254,7 @@ sid = 0
 
 # Bound the entire login handshake, including username and password waits.
 LOGIN_TIMEOUT_SECONDS = 60.0
+CONNECTION_CLOSE_TIMEOUT_SECONDS = 5.0
 
 
 # send a message to a player without knowing the socket
@@ -1539,12 +1540,21 @@ async def accept_connection(
         logger.debug(
             f"client ended: {who} cleanup done:{len(done)} pending:{len(pending)}"
         )
+        if handleTask in done and writeTask in pending:
+            # Protocol errors can queue a final message immediately before
+            # closing. Give the writer a bounded chance to deliver it.
+            client.close()
+            try:
+                await asyncio.wait_for(writeTask, CONNECTION_CLOSE_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                logger.info("Timed out flushing connection: %s", who)
     finally:
         client.alive = False
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        writer.close()
+        if not writer.is_closing():
+            writer.close()
 
     logger.info(f"disconnected: {who}")
 
