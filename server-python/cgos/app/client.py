@@ -33,6 +33,8 @@ logger = getLogger("cgos_server.client")
 ENCODING = "utf-8"
 
 MAX_QUEUE_SIZE = 10
+# A round queues one match announcement per game before the writer can run.
+MAX_WRITE_QUEUE_SIZE = 1000
 
 
 class Client:
@@ -42,7 +44,7 @@ class Client:
         self._reader = reader
         self._writer = writer
         self._readQueue: asyncio.Queue[str] = asyncio.Queue(MAX_QUEUE_SIZE)
-        self._writeQueue: asyncio.Queue[str] = asyncio.Queue(MAX_QUEUE_SIZE)
+        self._writeQueue: asyncio.Queue[str] = asyncio.Queue(MAX_WRITE_QUEUE_SIZE)
         self.id = id or "<unknown>"
         self.user_name: Optional[str] = None
         self.alive = True
