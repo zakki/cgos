@@ -10,7 +10,8 @@ class TestLogRetention(TestCase):
     def rotate(self, backup_count=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        directory = Path(temporary.name)
+        directory = Path(temporary.name) / "logs'quoted"
+        directory.mkdir()
         logfile = directory / "cgos_server.log"
         logfile.write_text("current log\n")
         old_archives = []
@@ -34,7 +35,7 @@ config = configparser.ConfigParser()
 config.read(sys.argv[1])
 section = config['handler_fileHandler']
 section['args'] = section.get('args', raw=True).replace(
-    './logs/cgos_server.log', sys.argv[2]
+    '"./logs/cgos_server.log"', repr(sys.argv[2])
 )
 if sys.argv[3] != 'default':
     section['backup_count'] = sys.argv[3]

@@ -652,7 +652,9 @@ WGo.i18n.en["cgos-wscore"] = "White score graph";
 
 function parseAndCacheCC(node, board) {
 	if (!node.CC || node.CC.length == 0) return null;
-	if (!node._cgosCC) {
+	if (node._cgosCC === undefined) {
+		// Cache failures too, including exceptions while interpreting the data.
+		node._cgosCC = null;
 		const tokens = parseCgosAnalysis(node.CC);
 		if (!tokens) return null;
 		const cgosCC = {};

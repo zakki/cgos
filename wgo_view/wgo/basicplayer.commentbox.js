@@ -201,49 +201,51 @@ CommentBox.prototype.getCommentText = function(comment, formatNicks, formatMoves
 		const analyze = parseCgosAnalysis(cgos);
 		if (analyze) {
 			try {
-			comm += "<h1>CGOS analyze</h1>";
-			if (analyze.visits != null || analyze.winrate != null || analyze.score != null) {
-				comm += "<h2>root</h2>";
-			}
-			if (analyze.visits != null) {
-				comm += "visits:"+(+analyze.visits)+"<br>";
-			}
-			if (analyze.winrate != null) {
-				comm += "win:"+((+analyze.winrate)*100).toFixed(1)+"%<br>";
-			}
-			if (analyze.score != null) {
-				comm += "score:"+(+analyze.score).toFixed(1)+"<br>";
-			}
-			if (analyze.moves && analyze.moves.length > 0) {
-				comm += "<h2>pv</h2>";
-				const info = analyze.moves[0];
-				if (info.move != null) {
-					comm += "move:"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(info.move)+"</a><br>";
+				let analysisComment = "";
+				analysisComment += "<h1>CGOS analyze</h1>";
+				if (analyze.visits != null || analyze.winrate != null || analyze.score != null) {
+					analysisComment += "<h2>root</h2>";
 				}
-				if (info.visits != null) {
-					comm += "visits:"+(+info.visits)+"<br>";
+				if (analyze.visits != null) {
+					analysisComment += "visits:"+(+analyze.visits)+"<br>";
 				}
-				if (info.winrate != null) {
-					comm += "win:"+((+info.winrate)*100).toFixed(1)+"%<br>";
+				if (analyze.winrate != null) {
+					analysisComment += "win:"+((+analyze.winrate)*100).toFixed(1)+"%<br>";
 				}
-				if (info.score != null) {
-					comm += "score:"+(+info.score).toFixed(1)+"<br>";
+				if (analyze.score != null) {
+					analysisComment += "score:"+(+analyze.score).toFixed(1)+"<br>";
 				}
-				if (info.prior != null) {
-					comm += "prior:"+((+info.prior)*100).toFixed(1)+"%<br>";
-				}
-				if (info.pv != null) {
-					const moves = info.pv.split(" ");
-					if (info.move && moves[0] != info.move) {
-						moves.unshift(info.move)
+				if (analyze.moves && analyze.moves.length > 0) {
+					analysisComment += "<h2>pv</h2>";
+					const info = analyze.moves[0];
+					if (info.move != null) {
+						analysisComment += "move:"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(info.move)+"</a><br>";
 					}
-					comm += "pv:";
-					for (let k = 0; k < moves.length; k++) {
-						comm += " "+(k+1)+":"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(moves[k])+"</a>";
+					if (info.visits != null) {
+						analysisComment += "visits:"+(+info.visits)+"<br>";
 					}
-					comm += "<br>";
+					if (info.winrate != null) {
+						analysisComment += "win:"+((+info.winrate)*100).toFixed(1)+"%<br>";
+					}
+					if (info.score != null) {
+						analysisComment += "score:"+(+info.score).toFixed(1)+"<br>";
+					}
+					if (info.prior != null) {
+						analysisComment += "prior:"+((+info.prior)*100).toFixed(1)+"%<br>";
+					}
+					if (info.pv != null) {
+						const moves = info.pv.split(" ");
+						if (info.move && moves[0] != info.move) {
+							moves.unshift(info.move)
+						}
+						analysisComment += "pv:";
+						for (let k = 0; k < moves.length; k++) {
+							analysisComment += " "+(k+1)+":"+'<a href="javascript:void(0)" class="wgo-move-link">'+WGo.filterHTML(moves[k])+"</a>";
+						}
+						analysisComment += "<br>";
+					}
 				}
-			}
+				comm += analysisComment;
 			} catch(error) {
 				console.warn("Unable to render CGOS analysis", error);
 			}

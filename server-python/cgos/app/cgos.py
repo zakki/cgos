@@ -71,6 +71,8 @@ gme: Dict[int, GoGame] = dict()
 _sgf_save_tasks: set[asyncio.Task[None]] = set()
 _sgf_save_tails: Dict[int, asyncio.Task[None]] = dict()
 _scheduled_game_tasks: set[asyncio.Task[None]] = set()
+# Completed results awaiting a successful state database commit.
+_pending_results: List[Tuple[int, str, str, str, str, str, int, int, str]] = []
 
 defaultRatingAverage = 0.0
 schedule_games_interval = 15.0
@@ -127,9 +129,11 @@ def openDatabase() -> None:
     global db
     global dbrec
 
-    # Wait up to the configured timeout for a transaction lock.
+    # Bound lock waits with the shared SQLITE_TIMEOUT_SECONDS constant.
     try:
         db = sqlite3.connect(cfg.database_state_file, timeout=SQLITE_TIMEOUT_SECONDS)
+        # Let webuild readers keep their snapshot while results are committed.
+        db.execute("PRAGMA journal_mode=WAL")
     except sqlite3.Error as e:
         logger.error(f"Error opening {cfg.database_state_file} datbase.")
         raise Exception(e)
@@ -629,6 +633,26 @@ def saveSgf(
     return task
 
 
+def _flush_pending_results() -> bool:
+    while _pending_results:
+        result = _pending_results[0]
+        try:
+            db.execute(
+                """INSERT INTO games VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, "n" )""",
+                result,
+            )
+            db.commit()
+        except Exception:
+            logger.exception("Failed to record completed game %s (%s); will retry", result[0], result[-1])
+            try:
+                db.rollback()
+            except sqlite3.Error:
+                logger.exception("Failed to roll back game %s", result[0])
+            return False
+        _pending_results.pop(0)
+    return True
+
+
 def gameover(gid: int, sc: str, err: str) -> None:
     global games
     global act
@@ -638,10 +662,15 @@ def gameover(gid: int, sc: str, err: str) -> None:
     game = games[gid]
     logger.info(f"gameover: {gid} {game.w} {game.b} {sc} {err}")
 
-    try:
-        dte = game.ctime.strftime("%Y-%m-%d")
-        tme = game.ctime.strftime("%Y-%m-%d %H:%M")
+    dte = game.ctime.strftime("%Y-%m-%d")
+    tme = game.ctime.strftime("%Y-%m-%d %H:%M")
+    wtu = cfg.level - game.white_remaining_time
+    btu = cfg.level - game.black_remaining_time
+    _pending_results.append(
+        (gid, game.w, game.white_rate, game.b, game.black_rate, tme, wtu, btu, sc)
+    )
 
+    try:
         if game.w in act:
             nsend(game.w, f"gameover {dte} {sc} {err}")
             act[game.w].msg_state = "gameover"
@@ -650,9 +679,6 @@ def gameover(gid: int, sc: str, err: str) -> None:
             nsend(game.b, f"gameover {dte} {sc} {err}")
             act[game.b].msg_state = "gameover"
 
-        wtu = cfg.level - game.white_remaining_time
-        btu = cfg.level - game.black_remaining_time
-
         # send gameover announcements to viewing clients
         # ----------------------------------------------
         viewers.sendAll(f"gameover {gid} {sc} {wtu} {btu}")
@@ -660,26 +686,26 @@ def gameover(gid: int, sc: str, err: str) -> None:
         viewers.sendObservers(gid, f"update {gid} {sc}")
         viewers.removeObservers(gid)
 
-        see, see2 = seeRecord(games[gid], sc, dte, tme)
-
-        if dbrec:
-            dbrec.execute("INSERT INTO games VALUES(?, ?, ?)", (gid, see, see2))
-            dbrec.commit()
-
-        db.execute(
-            """INSERT INTO games VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, "n" )""",
-            (gid, game.w, game.white_rate, game.b, game.black_rate, tme, wtu, btu, sc),
-        )
-        db.commit()
     except Exception:
-        logger.exception("Failed to record completed game %s (%s)", gid, sc)
-        for connection in (db, dbrec):
-            if connection is not None:
-                try:
-                    connection.rollback()
-                except sqlite3.Error:
-                    logger.exception("Failed to roll back game %s", gid)
+        logger.exception("Failed to announce completed game %s (%s)", gid, sc)
     finally:
+        _flush_pending_results()
+        # The optional archive must not prevent the main result from committing.
+        if dbrec is not None:
+            try:
+                see, see2 = seeRecord(
+                    game, sc, game.ctime.strftime("%Y-%m-%d"),
+                    game.ctime.strftime("%Y-%m-%d %H:%M"),
+                )
+                dbrec.execute("INSERT INTO games VALUES(?, ?, ?)", (gid, see, see2))
+                dbrec.commit()
+            except Exception:
+                logger.exception("Failed to archive completed game %s (%s)", gid, sc)
+                try:
+                    dbrec.rollback()
+                except sqlite3.Error:
+                    logger.exception("Failed to roll back archived game %s", gid)
+
         # Keep an SGF result even when a database write failed, and never leave
         # an orphan game blocking the next round when persistence fails.
         try:
@@ -1072,6 +1098,9 @@ def _handle_player_password(sock: Client, data: str) -> None:
 
             act[who].msg_state = "ok"
             act[who].gid = gid
+
+            if not inf.started:
+                return  # The scheduled startup owns the first genmove and clock.
 
             # determine if we need to send out a genmove command
             # --------------------------------------------------
@@ -1543,6 +1572,7 @@ async def accept_connection(
         if handleTask in done and writeTask in pending:
             # Protocol errors can queue a final message immediately before
             # closing. Give the writer a bounded chance to deliver it.
+            readTask.cancel()
             client.close()
             try:
                 await asyncio.wait_for(writeTask, CONNECTION_CLOSE_TIMEOUT_SECONDS)
@@ -1624,7 +1654,7 @@ def estimateRoundTimeLeft() -> int:
         tr = (
             v.white_remaining_time
             + v.black_remaining_time
-            - (mtme - v.last_move_start_time)
+            - (mtme - v.last_move_start_time if v.started else 0)
         )
         if tr > wctl:
             wctl = tr
@@ -1666,6 +1696,21 @@ def schedule_games() -> None:
     for gid in list(games.keys()):
         rec = games[gid]
 
+        if rec.w not in act:
+            logger.warning(f"Disconnected player:{rec.w} game:{gid}")
+        if rec.b not in act:
+            logger.warning(f"Disconnected player:{rec.b} game:{gid}")
+
+        if not rec.started:
+            if ct - rec.last_move_start_time > schedule_games_interval * 2 * 1000:
+                logger.warning("Game %s has not started; retrying startup", gid)
+                try:
+                    start_game(rec)
+                except Exception:
+                    logger.exception("Failed to recover startup for game %s", gid)
+            count += 1
+            continue
+
         ctm = gme[gid].colorToMove()
 
         if ctm & 1:
@@ -1688,11 +1733,7 @@ def schedule_games() -> None:
                 gameover(gid, "W+Time", "")
 
         # Warns about potentially problematic matches
-        if rec.w not in act:
-            logger.warn(f"Disconnected player:{rec.w} game:{gid}")
-        if rec.b not in act:
-            logger.warn(f"Disconnected player:{rec.b} game:{gid}")
-        if ct - rec.last_move_start_time > schedule_games_interval * 2:
+        if ct - rec.last_move_start_time > schedule_games_interval * 2 * 1000:
             sw = f"{rec.w}({rec.white_rate})"
             sb = f"{rec.b}({rec.black_rate})"
             logger.warn(
@@ -1730,6 +1771,10 @@ def schedule_games() -> None:
         ctme = datetime.datetime.now(datetime.timezone.utc)
         write_web_data_file(ctme)
     else:
+        # Never rate or start another round while completed results are missing.
+        # Retry separately from gameover so clocks and notifications run once.
+        if not _flush_pending_results():
+            return
         logger.info("Batch rating")
         batchRate()
 
@@ -1848,8 +1893,11 @@ def init_game(
     if moves is None:
         moves = []
 
-    gid = db.execute("SELECT gid FROM gameid WHERE ROWID=1").fetchone()[0]
-    db.execute("UPDATE gameid set gid=gid+1 WHERE ROWID=1")
+    # Reserve the ID before publishing any game or player state. A failed
+    # commit must leave players waiting and must not allow ID reuse.
+    with db:
+        gid = db.execute("SELECT gid FROM gameid WHERE ROWID=1").fetchone()[0]
+        db.execute("UPDATE gameid set gid=gid+1 WHERE ROWID=1")
 
     rule = Rule(cfg.koRule)
     gme[gid] = GoGame(cfg.boardsize, rule)
@@ -1895,6 +1943,9 @@ def init_game(
 
 
 def start_game(game: Game) -> None:
+    if game.started:
+        return
+    game.started = True
     ct = now_milliseconds()
     game.last_move_start_time = ct
 
@@ -2033,41 +2084,41 @@ def match_games(ctme: datetime.datetime) -> None:
 
         new_gids: List[int] = []
         lst_pairs = iter(lst)
-        for aa, bb in zip(lst_pairs, lst_pairs):
+        try:
+            for aa, bb in zip(lst_pairs, lst_pairs):
 
-            if bb is None:
-                continue
-
-            # set up white and black players
-            # ------------------------------
-            wp = aa[0]  # actual player names
-            bp = bb[0]  # actual player names
-
-            # delte anchor vs anchor
-            if aa in anchors and bb in anchors:
-                r = random.random()
-                if r > cfg.anchor_match_rate:
-                    logger.info(f"delete this match. {wp}, {bp}, r={r}")
+                if bb is None:
                     continue
 
-            wco = db.execute(
-                "SELECT count(*) FROM games WHERE w==? AND b==?", (wp, bp)
-            ).fetchone()[0]
-            bco = db.execute(
-                "SELECT count(*) FROM games WHERE w==? AND b==?", (bp, wp)
-            ).fetchone()[0]
+                # set up white and black players
+                # ------------------------------
+                wp = aa[0]  # actual player names
+                bp = bb[0]  # actual player names
 
-            # swap white and black if black has not been played as many times
-            if bco < wco:
-                bp, wp = wp, bp
+                # delte anchor vs anchor
+                if aa in anchors and bb in anchors:
+                    r = random.random()
+                    if r > cfg.anchor_match_rate:
+                        logger.info(f"delete this match. {wp}, {bp}, r={r}")
+                        continue
 
-            gid = init_game(ctme, wp, bp)
-            if gid > 0:
-                new_gids.append(gid)
+                wco = db.execute(
+                    "SELECT count(*) FROM games WHERE w==? AND b==?", (wp, bp)
+                ).fetchone()[0]
+                bco = db.execute(
+                    "SELECT count(*) FROM games WHERE w==? AND b==?", (bp, wp)
+                ).fetchone()[0]
 
-        db.commit()
+                # swap white and black if black has not been played as many times
+                if bco < wco:
+                    bp, wp = wp, bp
 
-        _schedule_scheduled_games(new_gids)
+                gid = init_game(ctme, wp, bp)
+                if gid > 0:
+                    new_gids.append(gid)
+        finally:
+            # A later pairing failure must not strand games already published.
+            _schedule_scheduled_games(new_gids)
 
 
 async def schedule_games_task() -> None:

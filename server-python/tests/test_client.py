@@ -77,6 +77,16 @@ class TestClientClose(IsolatedAsyncioTestCase):
         self.writer.close.assert_called_once()
         self.assertFalse(self.client.alive)
 
+    async def test_reader_eof_flushes_messages_without_empty_write(self):
+        self.client._reader = asyncio.StreamReader()
+        self.client._reader.feed_eof()
+        self.client.send("last message")
+        await self.client.readTask()
+        await self.client.writeTask()
+        self.writer.write.assert_called_once_with(b"last message\n")
+        self.writer.drain.assert_awaited_once()
+        self.writer.close.assert_called_once()
+
     async def test_close_delivers_all_queued_messages_in_order(self):
         self.client.send("info goodbye")
         self.client.send("Error: invalid response")

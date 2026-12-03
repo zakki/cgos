@@ -107,6 +107,30 @@ class TestLoginTimeout(IsolatedAsyncioTestCase):
         self.assertTrue(self.closed)
         self.assertFalse(cgos.act)
 
+    async def test_reader_stops_before_final_messages_finish_flushing(self):
+        read_stopped = asyncio.Event()
+        release_writer = asyncio.Event()
+        readline = self.reader.readline
+
+        async def track_readline():
+            try:
+                return await readline()
+            finally:
+                read_stopped.set()
+
+        self.writer.drain = AsyncMock(side_effect=release_writer.wait)
+        self.reader.feed_data(b"invalid-protocol\n")
+        with patch.object(self.reader, "readline", side_effect=track_readline):
+            task = asyncio.create_task(cgos.accept_connection(self.reader, self.writer))
+            try:
+                await asyncio.wait_for(read_stopped.wait(), 1.0)
+                self.assertFalse(task.done())
+                self.assertFalse(self.closed)
+            finally:
+                release_writer.set()
+                await asyncio.wait_for(task, 1.0)
+        self.assertTrue(self.closed)
+
     async def test_close_without_send_releases_connection_and_tasks(self):
         before = asyncio.all_tasks()
         task = asyncio.create_task(cgos.accept_connection(self.reader, self.writer))

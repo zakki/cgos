@@ -379,7 +379,7 @@ else:
     cfg.load(sys.argv[1])
 
 
-# Wait up to the configured timeout for a transaction lock.
+# Bound lock waits with the shared SQLITE_TIMEOUT_SECONDS constant.
 try:
     db = sqlite3.connect(cfg.database_state_file, timeout=SQLITE_TIMEOUT_SECONDS)
 except sqlite3.Error as e:
@@ -415,9 +415,12 @@ while True:
         count += 1
         # puts "$count) File changed!"
 
-        update_ratings()
-        buildWebPage()
-
-        ct = x
+        try:
+            update_ratings()
+            buildWebPage()
+        except sqlite3.Error as e:
+            log(f"Database error while building web pages; will retry: {e}")
+        else:
+            ct = x
 
     time.sleep(28000 / 1000)

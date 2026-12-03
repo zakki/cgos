@@ -50,6 +50,7 @@ class Game:
     black_rate: str
     moves: List[Tuple[str, int, Optional[str]]]
     ctime: datetime.datetime
+    started: bool
 
     def __init__(
         self,
@@ -72,6 +73,7 @@ class Game:
         self.black_rate = black_rate
         self.moves = moves
         self.ctime = ctime
+        self.started = False
 
 
 sgfSpecialChars = str.maketrans(
