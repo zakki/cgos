@@ -1,11 +1,89 @@
 import asyncio
+import sqlite3
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import AsyncMock, Mock, patch
 
 from app import cgos
 from gogame import Game
+
+
+class TestGameover(TestCase):
+    def setUp(self):
+        self.game = Game(
+            "white", "black", 100, 800, 700, "1800", "1800", [],
+            datetime.now(timezone.utc),
+        )
+        self.db = Mock()
+        self.archive = Mock()
+        self.viewers = Mock()
+        self.save_sgf = Mock()
+        self.logger = Mock()
+        self.state = patch.multiple(
+            cgos, games={1: self.game}, gme={1: object()}, act={},
+            cfg=SimpleNamespace(
+                level=1000, boardsize=9, komi=7.5,
+                matchMode=cgos.MatchMode.AUTO, badUsersFile="unused", killFile="unused",
+            ),
+            db=self.db, dbrec=self.archive, viewers=self.viewers,
+            saveSgf=self.save_sgf, logger=self.logger, create=True,
+        )
+        self.state.start()
+        self.addCleanup(self.state.stop)
+
+    def assert_cleaned_up(self):
+        self.assertNotIn(1, cgos.games)
+        self.assertNotIn(1, cgos.gme)
+        self.save_sgf.assert_called_once_with(1, self.game, "B+R", "")
+
+    def test_success_records_result_and_cleans_up(self):
+        cgos.gameover(1, "B+R", "")
+        self.assert_cleaned_up()
+        self.db.execute.assert_called_once()
+        self.db.commit.assert_called_once()
+        self.archive.execute.assert_called_once()
+        self.archive.commit.assert_called_once()
+        self.db.rollback.assert_not_called()
+
+    def test_database_failures_do_not_block_next_round(self):
+        for connection in (self.db, self.archive):
+            for operation in ("execute", "commit"):
+                with self.subTest(connection=connection, operation=operation):
+                    cgos.games[1] = self.game
+                    cgos.gme[1] = object()
+                    self.save_sgf.reset_mock()
+                    failed = getattr(connection, operation)
+                    failed.side_effect = sqlite3.OperationalError("database is locked")
+                    try:
+                        cgos.gameover(1, "B+R", "")
+                        self.assert_cleaned_up()
+                        self.db.rollback.assert_called()
+                        self.archive.rollback.assert_called()
+                        with (
+                            patch.object(cgos, "batchRate") as batch_rate,
+                            patch.object(cgos, "match_games") as match_games,
+                            patch.object(cgos, "write_web_data_file"),
+                            patch.object(cgos.os.path, "exists", return_value=False),
+                        ):
+                            cgos.schedule_games()
+                        batch_rate.assert_called_once()
+                        match_games.assert_called_once()
+                    finally:
+                        failed.side_effect = None
+
+    def test_sgf_failure_still_cleans_up(self):
+        self.save_sgf.side_effect = OSError("disk full")
+        cgos.gameover(1, "B+R", "")
+        self.assert_cleaned_up()
+        self.logger.exception.assert_called_once()
+
+    def test_rollback_failure_still_cleans_up(self):
+        self.db.execute.side_effect = sqlite3.OperationalError("disk full")
+        self.db.rollback.side_effect = sqlite3.OperationalError("rollback failed")
+        cgos.gameover(1, "B+R", "")
+        self.assert_cleaned_up()
+        self.archive.rollback.assert_called_once()
 
 
 class TestSgfSave(IsolatedAsyncioTestCase):

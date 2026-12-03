@@ -631,49 +631,60 @@ def gameover(gid: int, sc: str, err: str) -> None:
     global db
     global dbrec
 
-    del gme[gid]  # free memory of the game object
-
     game = games[gid]
     logger.info(f"gameover: {gid} {game.w} {game.b} {sc} {err}")
 
-    dte = game.ctime.strftime("%Y-%m-%d")
-    tme = game.ctime.strftime("%Y-%m-%d %H:%M")
+    try:
+        dte = game.ctime.strftime("%Y-%m-%d")
+        tme = game.ctime.strftime("%Y-%m-%d %H:%M")
 
-    if game.w in act:
-        nsend(game.w, f"gameover {dte} {sc} {err}")
-        act[game.w].msg_state = "gameover"
+        if game.w in act:
+            nsend(game.w, f"gameover {dte} {sc} {err}")
+            act[game.w].msg_state = "gameover"
 
-    if game.b in act:
-        nsend(game.b, f"gameover {dte} {sc} {err}")
-        act[game.b].msg_state = "gameover"
+        if game.b in act:
+            nsend(game.b, f"gameover {dte} {sc} {err}")
+            act[game.b].msg_state = "gameover"
 
-    wtu = cfg.level - game.white_remaining_time
-    btu = cfg.level - game.black_remaining_time
+        wtu = cfg.level - game.white_remaining_time
+        btu = cfg.level - game.black_remaining_time
 
-    # send gameover announcements to viewing clients
-    # ----------------------------------------------
-    viewers.sendAll(f"gameover {gid} {sc} {wtu} {btu}")
+        # send gameover announcements to viewing clients
+        # ----------------------------------------------
+        viewers.sendAll(f"gameover {gid} {sc} {wtu} {btu}")
 
-    viewers.sendObservers(gid, f"update {gid} {sc}")
-    viewers.removeObservers(gid)
+        viewers.sendObservers(gid, f"update {gid} {sc}")
+        viewers.removeObservers(gid)
 
-    see, see2 = seeRecord(games[gid], sc, dte, tme)
+        see, see2 = seeRecord(games[gid], sc, dte, tme)
 
-    if dbrec:
-        dbrec.execute("INSERT INTO games VALUES(?, ?, ?)", (gid, see, see2))
-        dbrec.commit()
+        if dbrec:
+            dbrec.execute("INSERT INTO games VALUES(?, ?, ?)", (gid, see, see2))
+            dbrec.commit()
 
-    db.execute(
-        """INSERT INTO games VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, "n" )""",
-        (gid, game.w, game.white_rate, game.b, game.black_rate, tme, wtu, btu, sc),
-    )
-    db.commit()
-
-    saveSgf(gid, games[gid], sc, err)
-
-    # we can kill the active game record now.
-    # ----------------------------------------
-    del games[gid]
+        db.execute(
+            """INSERT INTO games VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, "n" )""",
+            (gid, game.w, game.white_rate, game.b, game.black_rate, tme, wtu, btu, sc),
+        )
+        db.commit()
+    except Exception:
+        logger.exception("Failed to record completed game %s (%s)", gid, sc)
+        for connection in (db, dbrec):
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    logger.exception("Failed to roll back game %s", gid)
+    finally:
+        # Keep an SGF result even when a database write failed, and never leave
+        # an orphan game blocking the next round when persistence fails.
+        try:
+            saveSgf(gid, game, sc, err)
+        except Exception:
+            logger.exception("Failed to save completed game %s (%s)", gid, sc)
+        finally:
+            gme.pop(gid, None)
+            games.pop(gid, None)
 
 
 def viewer_respond(sock: Client, data: str) -> None:
