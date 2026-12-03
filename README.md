@@ -16,6 +16,13 @@ If you used previous version, migrate database.
 sqlite3 /path/to/cgos.state < db/migrate-001-create-games-index.sql
 ```
 
+The Python server rotates `logs/cgos_server.log` hourly. By default,
+`backup_count=0` in `server-python/log.ini` keeps all archives, as before.
+To limit disk usage, set `backup_count` in `[handler_fileHandler]` to a positive
+number of archives to keep (for example, `720`) and restart the process.
+Older archives are removed at the next log rotation. This setting does not
+limit the size of each archive.
+
 ### genmove_analyze extention
 
 GTP Client can send winrate, score and pv via `cgos-genmove_analyze`, `lz-genmove_analyze` or `kata-genmove_analyze` commands.
