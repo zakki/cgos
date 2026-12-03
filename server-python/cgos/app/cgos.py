@@ -252,6 +252,9 @@ admin: Dict[str, ActiveUser] = dict()  # users currently logged on
 # ----------------------------------------------------------------------
 sid = 0
 
+# Bound the entire login handshake, including username and password waits.
+LOGIN_TIMEOUT_SECONDS = 60.0
+
 
 # send a message to a player without knowing the socket
 # -----------------------------------------------------
@@ -1531,14 +1534,17 @@ async def accept_connection(
     handleTask = asyncio.create_task(handle_client(client))
 
     tasks = [readTask, writeTask, handleTask]
-    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-
-    logger.debug(f"client ended: {who} cleanup done:{len(done)} pending:{len(pending)}")
-    for t in pending:
-        try:
-            t.cancel()
-        except:
-            pass
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        logger.debug(
+            f"client ended: {who} cleanup done:{len(done)} pending:{len(pending)}"
+        )
+    finally:
+        client.alive = False
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        writer.close()
 
     logger.info(f"disconnected: {who}")
 
@@ -1546,12 +1552,28 @@ async def accept_connection(
 async def handle_client(client: Client) -> None:
 
     who = client.id
+    loop = asyncio.get_running_loop()
+    login_deadline = loop.time() + LOGIN_TIMEOUT_SECONDS
 
     client.send("protocol genmove_analyze")
 
     try:
         while client.alive:
-            line = await client.readLine()
+            user = act.get(client.id)
+            if (
+                user is not None
+                and user.sock is client
+                and user.msg_state in ("protocol", "username", "password")
+            ):
+                try:
+                    line = await asyncio.wait_for(
+                        client.readLine(), max(0.0, login_deadline - loop.time())
+                    )
+                except asyncio.TimeoutError:
+                    logger.info("Login timeout: %s", who)
+                    break
+            else:
+                line = await client.readLine()
 
             logger.debug(f"got new line: {who}/{client.id} {line}")
 
