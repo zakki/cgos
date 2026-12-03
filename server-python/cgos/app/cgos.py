@@ -1855,7 +1855,8 @@ def init_game(
     br = ratingOf[bp]
 
     game = Game(
-        wp, bp, 0, white_remaining_time, black_remaining_time, wr, br, moves, ctme
+        wp, bp, now_milliseconds(), white_remaining_time, black_remaining_time,
+        wr, br, moves, ctme,
     )
     games[gid] = game
     act[wp].gid = gid
@@ -1900,10 +1901,13 @@ def start_game(game: Game) -> None:
         tl = game.black_remaining_time - (ct - game.last_move_start_time)
 
     nsend(ctm, f"genmove {c} {tl}")
-    act[ctm].msg_state = "genmove"
+    if ctm in act:
+        act[ctm].msg_state = "genmove"
+    else:
+        logger.warning("Starting game with disconnected player: %s", ctm)
 
 
-async def _start_scheduled_games() -> None:
+async def _start_scheduled_games(gids: List[int]) -> None:
     await asyncio.sleep(3.0)
 
     view_count = len(viewers.vact)
@@ -1912,13 +1916,21 @@ async def _start_scheduled_games() -> None:
     # gentlemen, start your clocks!
     # -------------------------------------
     # [clock format [seconds] -format "%Y-%m-%d %H:%M:%S" -timezone :UTC]
-    for gid, rec in list(games.items()):
-        logger.info(f"match-> {rec.w}({ rating(rec.w) })   {rec.b}({ rating(rec.b) })")
-        start_game(rec)
+    for gid in gids:
+        rec = games.get(gid)
+        if rec is None:
+            continue  # The game may have ended during the setup delay.
+        try:
+            logger.info(f"match-> {rec.w}({rec.white_rate})   {rec.b}({rec.black_rate})")
+            start_game(rec)
+        except Exception:
+            logger.exception("Failed to start scheduled game %s", gid)
 
 
-def _schedule_scheduled_games() -> None:
-    task = asyncio.create_task(_start_scheduled_games())
+def _schedule_scheduled_games(gids: List[int]) -> None:
+    if not gids:
+        return
+    task = asyncio.create_task(_start_scheduled_games(gids))
     _scheduled_game_tasks.add(task)
 
     def finish(done: asyncio.Task[None]) -> None:
@@ -2009,6 +2021,7 @@ def match_games(ctme: datetime.datetime) -> None:
 
         anchors = getAnchors()
 
+        new_gids: List[int] = []
         lst_pairs = iter(lst)
         for aa, bb in zip(lst_pairs, lst_pairs):
 
@@ -2038,11 +2051,13 @@ def match_games(ctme: datetime.datetime) -> None:
             if bco < wco:
                 bp, wp = wp, bp
 
-            init_game(ctme, wp, bp)
+            gid = init_game(ctme, wp, bp)
+            if gid > 0:
+                new_gids.append(gid)
 
         db.commit()
 
-        _schedule_scheduled_games()
+        _schedule_scheduled_games(new_gids)
 
 
 async def schedule_games_task() -> None:

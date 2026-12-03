@@ -6,7 +6,7 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from app import cgos
-from gogame import Game
+from gogame import Game, KoRule
 
 
 class TestGameover(TestCase):
@@ -236,15 +236,141 @@ class TestSgfSave(IsolatedAsyncioTestCase):
             archive.close.assert_called_once()
 
     async def test_scheduled_games_wait_without_blocking(self):
-        game = SimpleNamespace(w="white", b="black")
+        game = SimpleNamespace(w="white", b="black", white_rate="1800", black_rate="1800")
 
         with (
             patch.object(cgos, "games", {1: game}),
             patch.object(cgos.asyncio, "sleep", new=AsyncMock()) as sleep,
-            patch.object(cgos, "rating", return_value="1800"),
             patch.object(cgos, "start_game") as start_game,
         ):
-            await cgos._start_scheduled_games()
+            await cgos._start_scheduled_games([1])
 
             sleep.assert_awaited_once_with(3.0)
             start_game.assert_called_once_with(game)
+
+
+class TestScheduledGames(IsolatedAsyncioTestCase):
+    async def test_only_requested_games_start(self):
+        old = SimpleNamespace(w="old-white", b="old-black", white_rate="1800", black_rate="1800")
+        new = SimpleNamespace(w="new-white", b="new-black", white_rate="1800", black_rate="1800")
+        with (
+            patch.object(cgos, "games", {1: old, 2: new}),
+            patch.object(cgos.asyncio, "sleep", new=AsyncMock()),
+            patch.object(cgos, "start_game") as start,
+        ):
+            await cgos._start_scheduled_games([2])
+        start.assert_called_once_with(new)
+
+    async def test_games_ended_during_delay_are_skipped(self):
+        game = SimpleNamespace(w="white", b="black", white_rate="1800", black_rate="1800")
+        active = {1: game, 2: game}
+
+        async def end_first_game(delay):
+            del active[1]
+
+        with (
+            patch.object(cgos, "games", active),
+            patch.object(cgos.asyncio, "sleep", side_effect=end_first_game),
+            patch.object(cgos, "start_game") as start,
+        ):
+            await cgos._start_scheduled_games([1, 2])
+        start.assert_called_once_with(game)
+
+    async def test_one_start_failure_does_not_skip_remaining_games(self):
+        first = SimpleNamespace(w="first-white", b="first-black", white_rate="1800", black_rate="1800")
+        second = SimpleNamespace(w="second-white", b="second-black", white_rate="1800", black_rate="1800")
+        with (
+            patch.object(cgos, "games", {1: first, 2: second}),
+            patch.object(cgos.asyncio, "sleep", new=AsyncMock()),
+            patch.object(cgos, "logger") as logger,
+            patch.object(cgos, "start_game", side_effect=[RuntimeError("failed"), None]) as start,
+        ):
+            await cgos._start_scheduled_games([1, 2])
+        self.assertEqual([call.args[0] for call in start.call_args_list], [first, second])
+        logger.exception.assert_called_once()
+
+    async def test_empty_batch_does_not_create_task(self):
+        with patch.object(cgos.asyncio, "create_task") as create_task:
+            cgos._schedule_scheduled_games([])
+        create_task.assert_not_called()
+
+    async def test_disconnect_during_setup_does_not_prevent_startup(self):
+        for disconnected in ("white", "black"):
+            with self.subTest(disconnected=disconnected):
+                game = Game(
+                    "white", "black", 0, 1000, 2000, "1800", "1800", [],
+                    datetime.now(timezone.utc),
+                )
+                black = cgos.ActiveUser(Mock(), "ok")
+                active = {"white": cgos.ActiveUser(Mock(), "ok"), "black": black}
+
+                async def disconnect(delay):
+                    del active[disconnected]
+
+                with (
+                    patch.multiple(cgos, games={1: game}, act=active, logger=Mock()),
+                    patch.object(cgos.asyncio, "sleep", side_effect=disconnect),
+                    patch.object(cgos, "now_milliseconds", return_value=12345),
+                ):
+                    await cgos._start_scheduled_games([1])
+                    cgos.logger.exception.assert_not_called()
+
+                self.assertEqual(game.last_move_start_time, 12345)
+                if disconnected == "white":
+                    black.sock.send.assert_called_once_with("genmove b 2000")
+                    self.assertEqual(black.msg_state, "genmove")
+
+
+class TestGameStartup(TestCase):
+    def test_disconnected_mover_does_not_abort_startup(self):
+        for moves, mover in (([], "black"), ([("D4", 1000, None)], "white")):
+            with self.subTest(mover=mover):
+                game = Game(
+                    "white", "black", 0, 1000, 2000, "1800", "1800", moves,
+                    datetime.now(timezone.utc),
+                )
+                with (
+                    patch.object(cgos, "act", {}),
+                    patch.object(cgos, "now_milliseconds", return_value=12345),
+                    patch.object(cgos, "logger"),
+                ):
+                    cgos.start_game(game)
+                self.assertEqual(game.last_move_start_time, 12345)
+
+    def test_init_game_starts_with_a_valid_clock(self):
+        cfg = SimpleNamespace(
+            level=1000, boardsize=9, komi=7.5, koRule=KoRule.POSITIONAL,
+            moveIntervalBetweenSave=0,
+        )
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = [42]
+        with (
+            patch.multiple(
+                cgos, cfg=cfg, db=db, gme={}, games={},
+                ratingOf={"white": "1800", "black": "1800"},
+                act={
+                    "white": cgos.ActiveUser(Mock(), "waiting"),
+                    "black": cgos.ActiveUser(Mock(), "waiting"),
+                },
+                viewers=Mock(), create=True,
+            ),
+            patch.object(cgos, "now_milliseconds", return_value=12345),
+        ):
+            gid = cgos.init_game(datetime.now(timezone.utc), "white", "black")
+            self.assertEqual(cgos.games[gid].last_move_start_time, 12345)
+
+    def test_matching_passes_only_successful_new_games_to_startup(self):
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = [0]
+        active = {
+            name: cgos.ActiveUser(Mock(), "waiting", rating=1800)
+            for name in ("one", "two", "three", "four")
+        }
+        with (
+            patch.multiple(cgos, act=active, db=db, create=True),
+            patch.object(cgos, "getAnchors", return_value=[]),
+            patch.object(cgos, "init_game", side_effect=[42, 0]),
+            patch.object(cgos, "_schedule_scheduled_games") as schedule,
+        ):
+            cgos.match_games(datetime.now(timezone.utc))
+        schedule.assert_called_once_with([42])
