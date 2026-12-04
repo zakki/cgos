@@ -139,6 +139,7 @@ class TestSgfSave(IsolatedAsyncioTestCase):
 
     async def test_save_sgf_dispatches_snapshot_to_thread(self):
         game = self.make_game()
+        game.started = True
 
         with patch.object(cgos.asyncio, "to_thread", new=AsyncMock()) as to_thread:
             task = cgos.saveSgf(1, game, None, "")
@@ -149,7 +150,11 @@ class TestSgfSave(IsolatedAsyncioTestCase):
             to_thread.assert_awaited_once()
             args = to_thread.await_args.args
             self.assertIs(args[0], cgos._saveSgf_sync)
-            self.assertEqual(args[2].moves, [("D4", 1000, None)])
+            snapshot = args[2]
+            self.assertIsNot(snapshot, game)
+            self.assertTrue(snapshot.started)
+            game.moves.append(("E5", 900, None))
+            self.assertEqual(snapshot.moves, [("D4", 1000, None)])
 
     async def test_ongoing_saves_are_coalesced(self):
         game = self.make_game()

@@ -22,6 +22,7 @@
 # THE SOFTWARE.
 
 import asyncio
+import copy
 import datetime
 import gzip
 import json
@@ -583,17 +584,8 @@ async def _saveSgf_async(
             logger.exception("Previous SGF save failed for game %s", gid)
 
     while True:
-        snapshot = Game(
-            game.w,
-            game.b,
-            game.last_move_start_time,
-            game.white_remaining_time,
-            game.black_remaining_time,
-            game.white_rate,
-            game.black_rate,
-            list(game.moves),
-            game.ctime,
-        )
+        snapshot = copy.copy(game)
+        snapshot.moves = list(game.moves)
         await asyncio.to_thread(_saveSgf_sync, gid, snapshot, sc, err)
         # Requests arriving during the write reuse this task. Flush any moves
         # added since the snapshot before letting the task finish.
@@ -693,10 +685,7 @@ def gameover(gid: int, sc: str, err: str) -> None:
         # The optional archive must not prevent the main result from committing.
         if dbrec is not None:
             try:
-                see, see2 = seeRecord(
-                    game, sc, game.ctime.strftime("%Y-%m-%d"),
-                    game.ctime.strftime("%Y-%m-%d %H:%M"),
-                )
+                see, see2 = seeRecord(game, sc, dte, tme)
                 dbrec.execute("INSERT INTO games VALUES(?, ?, ?)", (gid, see, see2))
                 dbrec.commit()
             except Exception:

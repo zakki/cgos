@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 function loadAnalysis() {
 	const warnings = [];
 	const context = {
-		WGo: {},
+		WGo: { B: 1, W: -1 },
 		CommentBox: function () {},
 		console: { warn: (...args) => warnings.push(args) }
 	};
@@ -22,13 +22,53 @@ function loadAnalysis() {
 	load("cgos_analysis.js", "function parseCgosAnalysis");
 	load("wgo.js", "WGo.filterHTML =", "//---------------------- WGo.Board");
 	load("basicplayer.commentbox.js", "CommentBox.prototype.getCommentText =", "\n/**");
+	load("basicplayer.infobox.js", "const rootValue =", "\n/**");
 	load("player.cgos.js", "function parseCoord", "\nconst ensureNodeId");
 	load("player.cgos.js", "function winrate", "\nconst kifu_loaded");
 	load("player.cgos.js", "function parseAndCacheCC", "\n// basic updating function");
-	return { ...context, warnings };
+	return { ...context, warnings, updateInfoBox: runInNewContext("update", context) };
 }
 
 const payload = '<img src=x onerror=alert(1)>';
+
+test("info box prefers root values, including zero, for either player", () => {
+	const { updateInfoBox, WGo } = loadAnalysis();
+	for (const color of [WGo.B, WGo.W]) {
+		const box = {
+			black: { info: { caps: { val: {} }, win: { val: {} }, score: { val: {} } } },
+			white: { info: { caps: { val: {} }, win: { val: {} }, score: { val: {} } } }
+		};
+		const event = {
+			node: { move: { c: color }, CC: JSON.stringify({
+				winrate: 0, score: 0, moves: [{ winrate: 0.75, score: 2.5 }]
+			}) },
+			position: { capCount: {} }
+		};
+		updateInfoBox.call(box, event);
+		const player = color === WGo.B ? box.black : box.white;
+		const other = color === WGo.B ? box.white : box.black;
+		assert.equal(player.info.win.val.innerHTML, "0.00");
+		assert.equal(player.info.score.val.innerHTML, "0.00");
+		assert.equal(other.info.win.val.innerHTML, undefined);
+		assert.equal(other.info.score.val.innerHTML, undefined);
+	}
+});
+
+test("info box falls back to best move values and tolerates missing analysis values", () => {
+	const { updateInfoBox, WGo, warnings } = loadAnalysis();
+	for (const root of [{}, { winrate: null, score: null }]) {
+		for (const moves of [undefined, [], [{ winrate: 0, score: 0 }], [{ winrate: 0.75, score: -2.5 }]]) {
+			const box = { black: { info: { win: { val: {} }, score: { val: {} } } } };
+			updateInfoBox.call(box, {
+				node: { move: { c: WGo.B }, CC: JSON.stringify({ ...root, moves }) },
+				position: { capCount: {} }
+			});
+			assert.equal(box.black.info.win.val.innerHTML, moves?.length ? (moves[0].winrate * 100).toFixed(2) : undefined);
+			assert.equal(box.black.info.score.val.innerHTML, moves?.length ? moves[0].score.toFixed(2) : undefined);
+		}
+	}
+	assert.equal(warnings.length, 0);
+});
 
 test("HTML filtering rejects arrays and objects and escapes text", () => {
 	const { WGo } = loadAnalysis();

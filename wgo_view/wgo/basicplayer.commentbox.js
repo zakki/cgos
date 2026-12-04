@@ -177,11 +177,7 @@ CommentBox.prototype.setComments = function(e) {
 	if(msg) this.comment_text.appendChild(msg);
 
 	const commentText = this.getCommentText(e.node.comment, this.player.config.formatNicks, this.player.config.formatMoves, e.node.CC);
-	if(commentText) {
-		const commentElement = document.createElement("div");
-		commentElement.innerHTML = commentText;
-		while(commentElement.firstChild) this.comment_text.appendChild(commentElement.firstChild);
-	}
+	if(commentText) this.comment_text.insertAdjacentHTML("beforeend", commentText);
 
 	if(this.player.config.formatMoves) {
 		if(this.comment_text.childNodes && this.comment_text.childNodes.length) search_nodes(this.comment_text.childNodes, this.player);
