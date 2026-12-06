@@ -49,8 +49,8 @@ export const WGo = {
 }
 
 // browser detection - can be handy
-WGo.opera = navigator.userAgent.search(/(opera)(?:.*version)?[ \/]([\w.]+)/i) != -1;
-WGo.webkit = navigator.userAgent.search(/(webkit)[ \/]([\w.]+)/i) != -1;
+WGo.opera = navigator.userAgent.search(/(opera)(?:.*version)?[ /]([\w.]+)/i) != -1;
+WGo.webkit = navigator.userAgent.search(/(webkit)[ /]([\w.]+)/i) != -1;
 WGo.msie = navigator.userAgent.search(/(msie) ([\w.]+)/i) != -1;
 WGo.mozilla = navigator.userAgent.search(/(mozilla)(?:.*? rv:([\w.]+))?/i) != -1 && !WGo.webkit && !WGo.msie;
 
@@ -97,8 +97,9 @@ WGo.clone = function(obj) {
 
 // filter html to avoid XSS
 WGo.filterHTML = function(text) {
-	if(!text || typeof text != "string") return text;
-	return text.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	// Reject objects and arrays rather than allowing implicit HTML conversion.
+	if(text == null || (typeof text !== "string" && typeof text !== "number" && typeof text !== "boolean")) return "";
+	return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 //---------------------- WGo.Board -----------------------------------------------------------------------------

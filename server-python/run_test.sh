@@ -1,3 +1,3 @@
 #!/bin/bash
 
-PYTHONPATH=$PYTHONPATH:./cgos python3 -m unittest discover tests.gogame
+PYTHONPATH=./cgos${PYTHONPATH:+:$PYTHONPATH} python3 -m unittest discover -s tests -t .

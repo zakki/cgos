@@ -30,7 +30,7 @@ import time
 from typing import Any, Dict, List
 
 import jinja2
-from app.config import Configs
+from app.config import SQLITE_TIMEOUT_SECONDS, Configs
 from util.timeutils import now_string
 
 
@@ -379,9 +379,9 @@ else:
     cfg.load(sys.argv[1])
 
 
-# set up a long timeout for transactions
+# Bound lock waits with the shared SQLITE_TIMEOUT_SECONDS constant.
 try:
-    db = sqlite3.connect(cfg.database_state_file, timeout=40000)
+    db = sqlite3.connect(cfg.database_state_file, timeout=SQLITE_TIMEOUT_SECONDS)
 except sqlite3.Error as e:
     print(f"Error opening {cfg.database_state_file} datbase.")
     raise Exception(e)
@@ -415,9 +415,12 @@ while True:
         count += 1
         # puts "$count) File changed!"
 
-        update_ratings()
-        buildWebPage()
-
-        ct = x
+        try:
+            update_ratings()
+            buildWebPage()
+        except sqlite3.Error as e:
+            log(f"Database error while building web pages; will retry: {e}")
+        else:
+            ct = x
 
     time.sleep(28000 / 1000)

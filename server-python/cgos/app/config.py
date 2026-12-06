@@ -32,6 +32,8 @@ from util.logutils import getLogger
 # Setup logger
 logger = getLogger("cgos_server.client")
 
+SQLITE_TIMEOUT_SECONDS = 5.0
+
 
 class MatchMode(Enum):
     AUTO = 0

@@ -2,6 +2,7 @@ import { WGo } from "./wgo";
 
 import { BasicPlayer } from "./basicplayer";
 import { Component } from "./basicplayer.component";
+import { parseCgosAnalysis } from "./cgos_analysis";
 
 const prepare_dom = function() {
 	prepare_dom_box.call(this,"white");
@@ -140,40 +141,40 @@ const modify_font_size = function(elem) {
 	}
 }
 
+// Analysis value for the position, falling back to the best move's value.
+const rootValue = function(info, key) {
+	if (info[key] != null) return info[key];
+	if (info.moves != null && info.moves.length > 0 && info.moves[0][key] != null)
+		return info.moves[0][key];
+	return null;
+}
+
 const update = function(e) {
 	if(e.node.BL) this.setPlayerTime("black", e.node.BL);
 	if(e.node.WL) this.setPlayerTime("white", e.node.WL);
 	if(e.position.capCount.black !== undefined) this.black.info.caps.val.innerHTML = e.position.capCount.black;
 	if(e.position.capCount.white !== undefined) this.white.info.caps.val.innerHTML = e.position.capCount.white;
 	if (e.node.CC) {
-		const info = JSON.parse(e.node.CC);
-		let winrate = null;
-		if (info.winrate != undefined) {
-			winrate = info.winrate;
-		} else if (info.moves != undefined
-				&& info.moves.length > 0
-				&& info.moves[0].winrate != undefined) {
-			winrate = info.moves[0].winrate;
-		}
-		if (winrate != null) {
-			if(e.node.move.c === WGo.B)
-				this.black.info.win.val.innerHTML = (winrate * 100).toFixed(2);
-			if(e.node.move.c === WGo.W)
-				this.white.info.win.val.innerHTML = (winrate * 100).toFixed(2);
-		}
-		let score = null;
-		if (info.score != undefined) {
-			score = info.score;
-		} else if (info.moves != undefined
-				&& info.moves.length > 0
-				&& info.moves[0].score != undefined) {
-			score = info.moves[0].score;
-		}
-		if (score != null) {
-			if(e.node.move.c === WGo.B)
-				this.black.info.score.val.innerHTML = score.toFixed(2);
-			if(e.node.move.c === WGo.W)
-				this.white.info.score.val.innerHTML = score.toFixed(2);
+		const info = parseCgosAnalysis(e.node.CC);
+		if (info) {
+			try {
+				const winrate = rootValue(info, "winrate");
+				if (winrate != null) {
+					if(e.node.move.c === WGo.B)
+						this.black.info.win.val.innerHTML = (winrate * 100).toFixed(2);
+					if(e.node.move.c === WGo.W)
+						this.white.info.win.val.innerHTML = (winrate * 100).toFixed(2);
+				}
+				const score = rootValue(info, "score");
+				if (score != null) {
+					if(e.node.move.c === WGo.B)
+						this.black.info.score.val.innerHTML = score.toFixed(2);
+					if(e.node.move.c === WGo.W)
+						this.white.info.score.val.innerHTML = score.toFixed(2);
+				}
+			} catch(error) {
+				console.warn("Unable to render CGOS analysis", error);
+			}
 		}
 	}
 }

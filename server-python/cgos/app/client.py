@@ -33,6 +33,9 @@ logger = getLogger("cgos_server.client")
 ENCODING = "utf-8"
 
 MAX_QUEUE_SIZE = 10
+# A round queues one match announcement per game before the writer can run.
+MAX_WRITE_QUEUE_SIZE = 1000
+WRITE_TIMEOUT_SECONDS = 30.0
 
 
 class Client:
@@ -42,18 +45,24 @@ class Client:
         self._reader = reader
         self._writer = writer
         self._readQueue: asyncio.Queue[str] = asyncio.Queue(MAX_QUEUE_SIZE)
-        self._writeQueue: asyncio.Queue[str] = asyncio.Queue(MAX_QUEUE_SIZE)
+        self._writeQueue: asyncio.Queue[Optional[str]] = asyncio.Queue(MAX_WRITE_QUEUE_SIZE)
         self.id = id or "<unknown>"
         self.user_name: Optional[str] = None
         self.alive = True
 
     def close(self) -> None:
         self.alive = False
+        try:
+            # Wake an idle writer after all messages already queued for delivery.
+            self._writeQueue.put_nowait(None)
+        except asyncio.QueueFull:
+            # A full queue already wakes the writer, which drains it and exits.
+            pass
 
     def send(self, *messages: str) -> bool:
         try:
             logger.debug(f"S -> {self.id}: '{list(messages)}'")
-            if self._writer.is_closing():
+            if not self.alive or self._writer.is_closing():
                 logger.info(f"writer is closing user: {self.id}")
                 self.alive = False
                 return False
@@ -79,21 +88,21 @@ class Client:
         return line
 
     async def writeTask(self) -> None:
-        while self.alive:
-            try:
+        try:
+            while self.alive or not self._writeQueue.empty():
                 msg = await self._writeQueue.get()
+                if msg is None:
+                    break
                 logger.debug(f"S ==> {self.id}: '{msg}'")
                 self._writer.write(bytes(msg, encoding=ENCODING))
-                await self._writer.drain()
-            except Exception as e:
-                logger.info(f"writer exception {self.id} {str(e)}")
-                self.alive = False
-            logger.debug(f"send queue {self.id}: {self._writeQueue.qsize()} {msg}")
-        try:
+                await asyncio.wait_for(self._writer.drain(), WRITE_TIMEOUT_SECONDS)
+                logger.debug(f"send queue {self.id}: {self._writeQueue.qsize()} {msg}")
+        except Exception as e:
+            logger.info(f"writer exception {self.id} {str(e)}")
+        finally:
+            self.alive = False
             self._writer.close()
-        except:
-            pass
-        logger.info(f"writer ended {self.id}")
+            logger.info(f"writer ended {self.id}")
 
     async def readTask(self) -> None:
         # Old python client doesn't send new line
@@ -119,9 +128,5 @@ class Client:
             except Exception as e:
                 logger.info(f"reader exception {self.id} {str(e)}")
                 self.alive = False
-        try:
-            # put empty string to run writer queue
-            self._writeQueue.put_nowait("")
-        except:
-            pass
+        self.close()
         logger.info(f"reader ended {self.id}")

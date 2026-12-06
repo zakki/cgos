@@ -4,6 +4,7 @@ import { BasicPlayer } from "./basicplayer";
 import { Component } from "./basicplayer.component";
 import { Control, MenuItem, Button, Group } from "./basicplayer.control";
 import { Marker } from "./player.maker";
+import { parseCgosAnalysis } from "./cgos_analysis";
 
 // Utility
 
@@ -651,8 +652,11 @@ WGo.i18n.en["cgos-wscore"] = "White score graph";
 
 function parseAndCacheCC(node, board) {
 	if (!node.CC || node.CC.length == 0) return null;
-	if (!node._cgosCC) {
-		const tokens = JSON.parse(node.CC);
+	if (node._cgosCC === undefined) {
+		// Cache failures too, including exceptions while interpreting the data.
+		node._cgosCC = null;
+		const tokens = parseCgosAnalysis(node.CC);
+		if (!tokens) return null;
 		const cgosCC = {};
 
 		cgosCC.winrate = winrate(tokens);
@@ -738,12 +742,16 @@ const update_board = function (e) {
 	}
 
 	if (node && node.CC && node.CC.length > 0) {
-		const cc = parseAndCacheCC(node, this._cgos.board);
-		if (snapshot) {
-			snapshot.ownership = cc.ownership || null;
-			snapshot.infoList = cc.moveInfoList || [];
-			snapshot.winrate = cc.winrate !== undefined ? cc.winrate : null;
-			snapshot.score = cc.score !== undefined ? cc.score : null;
+		try {
+			const cc = parseAndCacheCC(node, this._cgos.board);
+			if (snapshot && cc) {
+				snapshot.ownership = cc.ownership || null;
+				snapshot.infoList = cc.moveInfoList || [];
+				snapshot.winrate = cc.winrate !== undefined ? cc.winrate : null;
+				snapshot.score = cc.score !== undefined ? cc.score : null;
+			}
+		} catch (error) {
+			console.warn("Invalid CGOS analysis", error);
 		}
 	}
 
@@ -751,7 +759,11 @@ const update_board = function (e) {
 	if (snapshot && snapshot.color != null) {
 		this._cgos._colorSnapshots[snapshot.color] = snapshot;
 	}
-	this._cgos._renderActiveSnapshot();
+	try {
+		this._cgos._renderActiveSnapshot();
+	} catch (error) {
+		console.warn("Unable to draw CGOS analysis", error);
+	}
 	// Fire "moveplayed" only when a genuinely new move appears. Polling
 	// reloads the whole SGF (new node objects every time) and kifuLoaded
 	// navigates last/previous/next, so node identity cannot be used here.
@@ -1107,19 +1119,25 @@ const update = function (e) {
 			scoreList = this.whiteScore;
 		}
 
-		const info = parseAndCacheCC(node, this.player.board);
-		let rate = info.winrate;
-		if (rate != null) {
-			if (node.move.c == WGo.B) rate = 100 - rate;
-			winrateList[turn] = turn * this.xScale + "," + rate;
-		}
-		let sc = info.score;
-		if (sc != null) {
-			if (node.move.c == WGo.B) sc = 100 - sc;
-			scoreList[turn * 4] = turn * this.xScale + "," + 50;
-			scoreList[turn * 4 + 1] = turn * this.xScale + "," + sc;
-			scoreList[turn * 4 + 2] = (turn + 0.4) * this.xScale + "," + sc;
-			scoreList[turn * 4 + 3] = (turn + 0.4) * this.xScale + "," + 50;
+		try {
+			const info = parseAndCacheCC(node, this.player.board);
+			if (info) {
+				let rate = info.winrate;
+				if (rate != null) {
+					if (node.move.c == WGo.B) rate = 100 - rate;
+					winrateList[turn] = turn * this.xScale + "," + rate;
+				}
+				let sc = info.score;
+				if (sc != null) {
+					if (node.move.c == WGo.B) sc = 100 - sc;
+					scoreList[turn * 4] = turn * this.xScale + "," + 50;
+					scoreList[turn * 4 + 1] = turn * this.xScale + "," + sc;
+					scoreList[turn * 4 + 2] = (turn + 0.4) * this.xScale + "," + sc;
+					scoreList[turn * 4 + 3] = (turn + 0.4) * this.xScale + "," + 50;
+				}
+			}
+		} catch (error) {
+			console.warn("Unable to update CGOS graph", error);
 		}
 
 		node = node.parent;
